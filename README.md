@@ -121,7 +121,7 @@ may stutter while its shaders are translated and compiled; they are cached for t
     several buttons at once (A+X, say, or a stick direction: LS↑ holds the left stick all the way up) when you touch it.
     One of a single button is called *Button n* and looks like that button; one of several, *Combo n*. They are for the
     touch screen only; a controller button that does the same is a *custom binding* (under *Controller*).
-  - *Back button / gesture* (under Controller) sets what Android's Back does (the button, or the swipe from the left
+  - *Back button / gesture* (under Controller) sets what Android's Back does (the button, or the swipe from either
     edge): *Open settings* (the default, as in other emulators) or *Minus (−)*. A controller's own Back key is always −.
     Turning the on-screen controls off hides the gear too, so keep Back on *Open settings* if you do.
   - *Haptic feedback* (under Controller): the game's vibration on the controller's motors, with a *Strength* from 0

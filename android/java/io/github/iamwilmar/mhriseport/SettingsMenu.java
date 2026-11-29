@@ -279,6 +279,27 @@ final class SettingsMenu {
                 });
         flag(tr("FPS counter", "帧率计数器"), tr("The number in the corner.", "在屏幕角落显示帧率。"), "no_fps",
                 true);
+        choice(tr("Overlay position", "悬浮窗位置"), tr("Which corner the counter and the box sit in. Applies at once.", "帧率与指标框所在的屏幕角落。立即生效。"),
+                new String[] {tr("Top left", "左上"), tr("Top right", "右上"), tr("Bottom left", "左下"), tr("Bottom right", "右下")},
+                () -> iniInt("hud_pos", 0, 3, 0), v -> ini.set("hud_pos", String.valueOf(v)));
+        choice(tr("Overlay size", "悬浮窗大小"), tr("Size of the text in the box. Applies at once.", "指标框的文字大小。立即生效。"),
+                new String[] {tr("Small", "小"), tr("Normal", "标准"), tr("Large", "大")},
+                () -> iniInt("hud_size", 0, 2, 1), v -> ini.set("hud_size", String.valueOf(v)));
+        choice(tr("Overlay layout", "悬浮窗布局"), tr("Vertical: one line per item. Horizontal: all items in one row along the edge, "
+                        + "like Winlator's. Applies at once.", "纵向：每项一行。横向：所有项目排成一行。立即生效。"),
+                new String[] {tr("Vertical", "纵向"), tr("Horizontal", "横向")},
+                () -> iniInt("hud_horizontal", 0, 1, 0), v -> ini.set("hud_horizontal", String.valueOf(v)));
+        final int[] opacities = {100, 75, 50, 25, 0};
+        choice(tr("Overlay opacity", "悬浮窗不透明度"), tr("Lower values let the game show through the box's background as thin stripes "
+                        + "(the overlay is copied onto the picture, so it can't blend smoothly). 0: only the text rows. Applies at once.",
+                        "较低的值会让背景以细条纹形式透出游戏画面（悬浮窗直接复制到画面上，无法平滑混合）。0：仅保留文字行。立即生效。"),
+                new String[] {"100 %", "75 %", "50 %", "25 %", "0 %"}, () -> {
+                    final int cur = iniInt("hud_opacity", 0, 100, 100);
+                    int best = 0;
+                    for (int i = 1; i < opacities.length; i++)
+                        if (Math.abs(opacities[i] - cur) < Math.abs(opacities[best] - cur)) best = i;
+                    return best;
+                }, v -> ini.set("hud_opacity", String.valueOf(opacities[v])));
 
         header(tr("Performance overlay", "性能监视"));
         note(tr("More lines under the FPS counter, each on its own. With any of them on, the counter becomes a small box "
@@ -2193,6 +2214,16 @@ final class SettingsMenu {
         "shadow_half", "shadow_quarter", "short_subgroups", "single_thread_pipelines", "small_object_culling",
         "texture_bias_1", "texture_bias_2", "tv_mode", "ultrawide", "verbose_log", "wide_view",
     };
+
+    // A number from mhr.ini within lo..hi (def when it isn't there or isn't a number)
+    private int iniInt(String name, int lo, int hi, int def) {
+        try {
+            final String v = ini.get(name);
+            if (v != null && !v.trim().isEmpty()) return Math.max(lo, Math.min(hi, Integer.parseInt(v.trim())));
+        } catch (NumberFormatException ignored) {
+        }
+        return def;
+    }
 
     private boolean has(String name) {
         return name != null && ini.on(name);

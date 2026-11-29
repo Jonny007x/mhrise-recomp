@@ -595,18 +595,17 @@ int32_t on_input(android_app* app, AInputEvent* event) {
     if (AInputEvent_getType(event) == AINPUT_EVENT_TYPE_KEY) {
         if (mod_ui_hotkey(event)) return 1;
         // El gesto de "atrás" del sistema desde el borde derecho (aparece una flecha): Android se queda con el toque y manda
-        // la tecla BACK. No es el botón del juego (antes hacía de "-"): abre o cierra el panel del HUD (nvn/hud.cpp). Se
-        // reconoce porque llega poco después de un toque que se posó en ese borde; el BACK de un botón físico o del borde
-        // izquierdo sigue siendo "-".
+        // la tecla BACK. Ya no hay panel del HUD: hace lo mismo que el atrás del borde izquierdo (abrir los ajustes, salvo
+        // que el jugador haya elegido "-" en Settings → Controller; entonces se traga). Se reconoce porque llega poco
+        // después de un toque que se posó en ese borde; el BACK de un botón físico o del borde izquierdo sigue su camino.
         if (AKeyEvent_getKeyCode(event) == AKEYCODE_BACK) {
             static bool swallow_up = false;
             const int64_t since = AKeyEvent_getEventTime(event) - g_edge_touch_ns;
             if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_DOWN && g_edge_touch_ns && since >= 0 && since < kEdgeGestureNs) {
                 g_edge_touch_ns = 0;
                 swallow_up = true;
-                static uint32_t gestures = 0;
-                g_input.hud_gesture = static_cast<uint64_t>(g_input.touch_serial.load()) << 32 | ++gestures;
-                printf("[entrada] gesto del borde derecho: panel del HUD\n");
+                if (g_back_mode.load() == 1) request_settings();
+                printf("[entrada] gesto del borde derecho: %s\n", g_back_mode.load() == 1 ? "ajustes" : "ignorado");
                 fflush(stdout);
                 return 1;
             }

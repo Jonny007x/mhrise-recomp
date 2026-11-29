@@ -6,6 +6,7 @@
 
 #include "nnsdk/watch.h"
 
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -14,9 +15,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -73,6 +77,10 @@ void unalias(int64_t h, uintptr_t address) {
 }
 
 std::atomic<uint64_t> g_faults{0}, g_protects{0}, g_protect_ns{0};
+std::atomic<size_t> g_vmas{0}, g_vma_limit{0};
+std::atomic<uint64_t> g_relaxes{0}, g_forced_opens{0};
+std::atomic<bool> g_pressure{false};  // an mprotect/mmap just failed with ENOMEM: the monitor counts the VMAs now
+std::atomic<uint64_t> g_last_relax_ns{0};
 bool g_enabled = false;
 bool g_handler = false;
 struct sigaction g_old_segv{};
@@ -100,6 +108,39 @@ int64_t heap_page(uintptr_t a, bool* is_virtual = nullptr) {
 
 uintptr_t heap_address(int64_t page) { return g_map + static_cast<uintptr_t>(page) * kPage; }
 
+// A watched page that is closed (read-only) and not open.
+bool closed_watched(uintptr_t a) {
+    const int64_t h = heap_page(a);
+    if (h < 0) return false;
+    const uint8_t s = g_state[h].load(std::memory_order_relaxed);
+    return (s & kWatched) && !(s & kOpen);
+}
+
+// With g_lock; no allocation and no stdio (it runs in the SEGV handler). Makes the page at `a` writable.
+// Opening one page in the middle of a closed VMA splits it in three, and at vm.max_map_count the kernel refuses (ENOMEM).
+// Before, that made the fault handler give up (crash) and before_kernel_write skip the page (the kernel's read() into it
+// failed with EFAULT: short or zeroed game data). Opening the whole closed run around it instead needs no split (it IS a
+// VMA, or a few) and merges VMAs with their open neighbours: what failed because of too many VMAs now frees some. The run
+// is marked open and with a new version, so the next collect() closes it again and reports it changed (a copy).
+bool open_page_locked(uintptr_t a) {
+    a &= ~(kPage - 1);
+    if (mprotect(reinterpret_cast<void*>(a), kPage, PROT_READ | PROT_WRITE) == 0) return true;
+    if (errno != ENOMEM) return false;
+    g_pressure.store(true, std::memory_order_relaxed);
+    constexpr size_t kReach = 4096;  // pages each way (16 MB); a longer run is opened in pieces as it faults
+    uintptr_t lo = a, hi = a + kPage;
+    for (size_t i = 0; i < kReach && closed_watched(lo - kPage); i++) lo -= kPage;
+    for (size_t i = 0; i < kReach && closed_watched(hi); i++) hi += kPage;
+    if (mprotect(reinterpret_cast<void*>(lo), hi - lo, PROT_READ | PROT_WRITE) != 0) return false;
+    for (uintptr_t x = lo; x < hi; x += kPage)
+        if (const int64_t h = heap_page(x); h >= 0) {
+            g_version[h].fetch_add(1, std::memory_order_relaxed);
+            g_state[h].fetch_or(kOpen, std::memory_order_relaxed);
+        }
+    g_forced_opens.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
 // Una escritura en memoria vigilada: se abre esa página (en esa dirección) y cuenta como cambio.
 bool on_fault(uintptr_t a) {
     const int64_t h = heap_page(a);
@@ -107,9 +148,9 @@ bool on_fault(uintptr_t a) {
     Lock lock;
     const uint8_t s = g_state[h].load(std::memory_order_relaxed);
     if (!(s & kWatched)) return false;
-    if (mprotect(reinterpret_cast<void*>(a & ~(kPage - 1)), kPage, PROT_READ | PROT_WRITE) != 0) return false;
+    if (!open_page_locked(a)) return false;
     g_version[h].fetch_add(1, std::memory_order_relaxed);
-    g_state[h].store(s | kOpen, std::memory_order_relaxed);
+    g_state[h].fetch_or(kOpen, std::memory_order_relaxed);
     g_faults.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
@@ -171,6 +212,113 @@ void protect_runs(const std::vector<std::pair<uintptr_t, size_t>>& runs) {
     g_protects.fetch_add(runs.size(), std::memory_order_relaxed);
 }
 
+size_t read_vma_limit() {
+    size_t v = 0;
+    if (FILE* f = fopen("/proc/sys/vm/max_map_count", "r")) {
+        if (fscanf(f, "%zu", &v) != 1) v = 0;
+        fclose(f);
+    }
+    return v;
+}
+
+// One line per VMA in /proc/self/maps, read in pieces (the kernel takes the map's lock per read, not for the whole file).
+size_t count_vmas() {
+    const int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    char buf[16384];
+    size_t lines = 0;
+    for (ssize_t n; (n = read(fd, buf, sizeof buf)) > 0;)
+        for (ssize_t i = 0; i < n; i++) lines += buf[i] == '\n';
+    close(fd);
+    return lines;
+}
+
+// With g_lock. Frees about `want` VMAs by opening the cheapest closed runs. Every closed run (a VMA) between open or
+// unwatched neighbours is one VMA; opening it merges it with them and frees two (one at the edges). What it costs is a copy
+// of the run's pages at the next check, so the short runs go first: freeing 20000 VMAs this way copies a few MB, not the
+// whole mirror set (opening everything made every mirror copy whole again on the next frame, the cost of issue #13).
+// Returns the pages opened.
+size_t relax_locked(size_t want, size_t* runs_opened) {
+    struct Run {
+        size_t first, pages;
+    };
+    std::vector<Run> runs;
+    const size_t n = g_size / kPage;
+    for (size_t h = 0; h < n;) {
+        const uint8_t s = g_state[h].load(std::memory_order_relaxed);
+        if (!(s & kWatched) || (s & kOpen)) {
+            h++;
+            continue;
+        }
+        size_t e = h + 1;
+        while (e < n) {
+            const uint8_t t = g_state[e].load(std::memory_order_relaxed);
+            if (!(t & kWatched) || (t & kOpen)) break;
+            e++;
+        }
+        runs.push_back({h, e - h});
+        h = e;
+    }
+    std::sort(runs.begin(), runs.end(), [](const Run& a, const Run& b) { return a.pages != b.pages ? a.pages < b.pages : a.first < b.first; });
+    std::vector<std::pair<uintptr_t, size_t>> heap_runs, alias_pages, alias_runs;
+    size_t opened = 0, freed = 0;
+    for (const Run& r : runs) {
+        if (freed >= want) break;
+        heap_runs.push_back({heap_address(static_cast<int64_t>(r.first)), r.pages * kPage});
+        for (size_t h = r.first; h < r.first + r.pages; h++) {
+            const uint8_t s = g_state[h].load(std::memory_order_relaxed);
+            if (s & kAliased)
+                if (auto it = g_aliases->find(static_cast<int64_t>(h)); it != g_aliases->end())
+                    for (uintptr_t alias : it->second)
+                        if (heap_page(alias) == static_cast<int64_t>(h)) alias_pages.push_back({alias, kPage});
+            g_state[h].store(s | kOpen, std::memory_order_relaxed);
+            g_version[h].fetch_add(1, std::memory_order_relaxed);
+        }
+        opened += r.pages;
+        freed += 2;
+    }
+    std::sort(alias_pages.begin(), alias_pages.end());
+    for (auto [a, len] : alias_pages) add_run(alias_runs, a, len);
+    for (auto [a, len] : heap_runs) mprotect(reinterpret_cast<void*>(a), len, PROT_READ | PROT_WRITE);
+    for (auto [a, len] : alias_runs) mprotect(reinterpret_cast<void*>(a), len, PROT_READ | PROT_WRITE);
+    if (runs_opened) *runs_opened = heap_runs.size();
+    return opened;
+}
+
+bool g_guard = false;
+
+// Counts the VMAs when they could have grown (each fault or closed run adds at most two), not on a fixed 5 s: a mission
+// entry closes tens of thousands of runs in a few seconds. Relaxes above 70 % down to 45 %.
+void monitor_main() {
+    const size_t limit = read_vma_limit();
+    g_vma_limit.store(limit, std::memory_order_relaxed);
+    int level = 0;
+    int idle = 0;
+    uint64_t last_ops = 0, next_relax_ns = 0;
+    for (;;) {
+        usleep(500 * 1000);
+        const uint64_t ops = g_faults.load(std::memory_order_relaxed) + g_protects.load(std::memory_order_relaxed);
+        const bool pressure = g_pressure.exchange(false, std::memory_order_relaxed);
+        if (!pressure && ops - last_ops < 1500 && ++idle < 20) continue;  // (at most 3000 more VMAs; every 10 s anyway)
+        idle = 0;
+        last_ops = ops;
+        const size_t n = count_vmas();
+        if (!n) continue;
+        g_vmas.store(n, std::memory_order_relaxed);
+        if (!limit) continue;
+        const int now = n * 100 >= limit * 85 ? 85 : n * 100 >= limit * 70 ? 70 : n * 100 >= limit * 50 ? 50 : 0;
+        if (now != level) {
+            printf("[watch] VMAs: %zu de %zu (%d%%)\n", n, limit, static_cast<int>(n * 100 / limit));
+            level = now;
+        }
+        if ((now >= 70 || pressure) && now_ns() >= next_relax_ns) {
+            nnsdk::watch::relax(pressure ? "mprotect ENOMEM" : "VMAs cerca del tope");
+            // Still high after relaxing: the VMAs aren't the watch's (or its runs are all open already). Don't scan for nothing.
+            next_relax_ns = now_ns() + (g_vmas.load(std::memory_order_relaxed) * 100 >= limit * 70 ? 30ull : 1ull) * 1000000000ull;
+        }
+    }
+}
+
 }  // namespace
 
 void init_heap(uintptr_t map, size_t size) {
@@ -185,6 +333,8 @@ void init_heap(uintptr_t map, size_t size) {
     g_map = map;
     g_size = size;
     g_aliases = new std::unordered_map<int64_t, std::vector<uintptr_t>>;  // (never freed: lives as long as the heap)
+    g_guard = !nnsdk::ini::on("no_vma_guard");
+    if (g_guard) std::thread(monitor_main).detach();
 }
 
 void heap_changed(uintptr_t address, size_t size) {
@@ -249,9 +399,9 @@ void before_kernel_write(void* p, size_t size) {
         if (h < 0) continue;
         const uint8_t s = g_state[h].load(std::memory_order_relaxed);
         if (!(s & kWatched)) continue;
-        mprotect(reinterpret_cast<void*>(a), kPage, PROT_READ | PROT_WRITE);
+        open_page_locked(a);
         g_version[h].fetch_add(1, std::memory_order_relaxed);
-        g_state[h].store(s | kOpen, std::memory_order_relaxed);
+        g_state[h].fetch_or(kOpen, std::memory_order_relaxed);
     }
 }
 
@@ -330,6 +480,37 @@ bool fully_mapped(uintptr_t address, size_t size) {
         if (heap_page(a) < 0) return false;
     return true;
 }
+
+bool relax(const char* why) {
+    if (!g_enabled || !g_guard || !g_handler) return false;
+    const uint64_t t0 = now_ns();
+    // A burst of failures (every mmap of a streaming load can fail in a row): one scan is enough, the rest just retry.
+    uint64_t last = g_last_relax_ns.load(std::memory_order_relaxed);
+    if (last && t0 - last < 250000000ull) return false;
+    g_last_relax_ns.store(t0, std::memory_order_relaxed);
+    const size_t limit = g_vma_limit.load(std::memory_order_relaxed) ? g_vma_limit.load(std::memory_order_relaxed) : read_vma_limit();
+    const size_t before = count_vmas();
+    // How many to free: down to 45 % of the cap. Without a count or a cap, a fixed amount.
+    const size_t target = limit ? limit * 45 / 100 : 0;
+    const size_t want = before > target && limit ? before - target : 8192;
+    size_t opened = 0, runs = 0;
+    {
+        Lock lock;
+        opened = relax_locked(want, &runs);
+    }
+    g_relaxes.fetch_add(1, std::memory_order_relaxed);
+    const double ms = static_cast<double>(now_ns() - t0) / 1e6;
+    const size_t after = count_vmas();
+    if (after) g_vmas.store(after, std::memory_order_relaxed);
+    printf("[watch] vigilancia relajada (%s): %zu tramos (%zu KB) abiertos en %.1f ms, VMAs %zu -> %zu de %zu\n", why, runs, opened * kPage >> 10,
+           ms, before, after, limit);
+    return true;
+}
+
+size_t vmas() { return g_vmas.load(std::memory_order_relaxed); }
+size_t vma_limit() { return g_vma_limit.load(std::memory_order_relaxed); }
+uint64_t relaxes() { return g_relaxes.load(std::memory_order_relaxed); }
+uint64_t forced_opens() { return g_forced_opens.load(std::memory_order_relaxed); }
 
 uint64_t faults() { return g_faults.load(std::memory_order_relaxed); }
 uint64_t protects() { return g_protects.load(std::memory_order_relaxed); }

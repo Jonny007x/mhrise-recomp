@@ -41,7 +41,7 @@ constexpr uint32_t kW = 44, kH = 26;       // en píxeles del swapchain (1920x10
 constexpr int32_t kX = 8, kY = 8;          // esquina superior izquierda
 constexpr uint32_t kRing = 12;             // buffers: más que presentaciones en vuelo (3 reales + 3 de LSFG)
 // The overlay with its other lines: a box at most this big (scale-2 text, 12 x 20 pixels a character and a line)
-constexpr uint32_t kStatsW = 360, kStatsH = 170;
+constexpr uint32_t kStatsW = 1024, kStatsH = 260;  // room for the biggest size and the horizontal strip
 constexpr int kStatsLine = 20, kStatsPad = 8, kStatsLines = 8;
 std::atomic<int> g_building{0};  // pipelines in the background threads (shader_queued / shader_done)
 // Fuente de 5x7: cada fila, 5 bits (el alto a la izquierda).
@@ -106,35 +106,87 @@ public:
         if (!bgra && format != VK_FORMAT_R8G8B8A8_UNORM && format != VK_FORMAT_R8G8B8A8_SRGB) return;
         const bool stats = !NVN_FLAG("no_hud_frametime") || !NVN_FLAG("no_hud_cpu") || !NVN_FLAG("no_hud_gpu") || !NVN_FLAG("no_hud_ram") ||
                            !NVN_FLAG("no_hud_heat") || !NVN_FLAG("no_hud_shaders");
+        refresh_config(now);
         if (!hidden_ && stats) {
-            if (extent.width >= kX + kStatsW && extent.height >= kY + kStatsH &&
+            if (extent.width >= 2 * kX + 64 && extent.height >= 2 * kY + 32 &&
                 (!stats_buffers_.empty() || create(stats_buffers_, kStatsW, kStatsH))) {
                 sample(now);
                 Buffer& b = stats_buffers_[stats_next_];
                 stats_next_ = (stats_next_ + 1) % kRing;
                 uint32_t bw = 0, bh = 0;
                 draw_stats(reinterpret_cast<Rgba*>(b.data), bgra, &bw, &bh);
-                VkBufferImageCopy region{};
-                region.bufferRowLength = kStatsW;
-                region.bufferImageHeight = kStatsH;
-                region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-                region.imageOffset = {kX, kY, 0};
-                region.imageExtent = {bw, bh, 1};
-                vkCmdCopyBufferToImage(cmd, b.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+                bw = std::min(bw, extent.width - 2 * kX);
+                bh = std::min(bh, extent.height - 2 * kY);
+                const int32_t ox = pos_right_ ? static_cast<int32_t>(extent.width - bw) - kX : kX;
+                const int32_t oy = pos_bottom_ ? static_cast<int32_t>(extent.height - bh) - kY : kY;
+                // Opacity: the copy has no blending, so a lower opacity leaves out rows of the background (and the
+                // space around the text) and the game shows through between the stripes: a see-through screen door.
+                VkBufferImageCopy regions[kStatsH];
+                uint32_t nr = 0;
+                int run_y = -1, run_x0 = 0, run_x1 = 0;
+                const auto flush = [&](int end_y) {
+                    if (run_y < 0) return;
+                    VkBufferImageCopy& r = regions[nr++];
+                    r = {};
+                    r.bufferOffset = (static_cast<VkDeviceSize>(run_y) * kStatsW + run_x0) * 4;
+                    r.bufferRowLength = kStatsW;
+                    r.bufferImageHeight = kStatsH;
+                    r.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                    r.imageOffset = {ox + run_x0, oy + run_y, 0};
+                    r.imageExtent = {static_cast<uint32_t>(run_x1 - run_x0), static_cast<uint32_t>(end_y - run_y), 1};
+                    run_y = -1;
+                };
+                for (int y = 0; y < static_cast<int>(bh); y++) {
+                    const bool keep_bg = ((y + 1) * opacity_) / 100 > (y * opacity_) / 100;
+                    int x0 = 0, x1 = 0;
+                    if (keep_bg || opacity_ >= 100) x1 = static_cast<int>(bw);
+                    else if (row_max_[y] >= 0) x0 = std::max(0, row_min_[y] - 2), x1 = std::min<int>(bw, row_max_[y] + 3);
+                    if (x1 <= x0) {
+                        flush(y);
+                        continue;
+                    }
+                    if (run_y >= 0 && (x0 != run_x0 || x1 != run_x1)) flush(y);
+                    if (run_y < 0) run_y = y, run_x0 = x0, run_x1 = x1;
+                }
+                flush(static_cast<int>(bh));
+                if (nr) vkCmdCopyBufferToImage(cmd, b.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, nr, regions);
             }
-        } else if (!hidden_ && extent.width >= kX + kW && extent.height >= kY + kH && (!buffers_.empty() || create(buffers_, kW, kH))) {
+        } else if (!hidden_ && extent.width >= 2 * kX + kW && extent.height >= 2 * kY + kH && (!buffers_.empty() || create(buffers_, kW, kH))) {
             Buffer& b = buffers_[next_];
             next_ = (next_ + 1) % kRing;
             draw(reinterpret_cast<Rgba*>(b.data), bgra);
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            region.imageOffset = {kX, kY, 0};
+            region.imageOffset = {pos_right_ ? static_cast<int32_t>(extent.width - kW) - kX : kX,
+                                  pos_bottom_ ? static_cast<int32_t>(extent.height - kH) - kY : kY, 0};
             region.imageExtent = {kW, kH, 1};
             vkCmdCopyBufferToImage(cmd, b.buffer, image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         }
     }
 
 private:
+    // Overlay options from mhr.ini, read twice a second: hud_pos (0 top left, 1 top right, 2 bottom left, 3 bottom
+    // right), hud_size (0 small, 1 normal, 2 large), hud_horizontal (one row instead of a column), hud_opacity (0-100).
+    void refresh_config(int64_t now) {
+        if (cfg_at_ && now - cfg_at_ < 500000000) return;
+        cfg_at_ = now;
+        const auto v = [](const char* name, int def, int lo, int hi) {
+            const ::nnsdk::ini::Values values = ::nnsdk::ini::read();
+            const auto it = values.find(name);
+            if (it == values.end() || it->second.empty()) return def;
+            return std::clamp(static_cast<int>(strtol(it->second.c_str(), nullptr, 10)), lo, hi);
+        };
+        const int pos = v("hud_pos", 0, 0, 3);
+        pos_right_ = pos & 1;
+        pos_bottom_ = pos & 2;
+        cell_ = 1 + v("hud_size", 1, 0, 2);
+        horizontal_ = v("hud_horizontal", 0, 0, 1) != 0;
+        opacity_ = v("hud_opacity", 100, 0, 100);
+    }
+    bool pos_right_ = false, pos_bottom_ = false, horizontal_ = false;
+    int cell_ = 2, opacity_ = 100;
+    int64_t cfg_at_ = 0;
+    int16_t row_min_[kStatsH]{}, row_max_[kStatsH]{};
     struct Buffer {
         VkBuffer buffer = VK_NULL_HANDLE;
         VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -308,10 +360,34 @@ private:
             snprintf(lines[n].text, sizeof lines[n].text, "DEBUG ON  SLOW");
             lines[n++].color = kBad;
         }
-        size_t longest = 0;
-        for (int k = 0; k < n; k++) longest = std::max(longest, strlen(lines[k].text));
-        const int w = std::min<int>(kStatsW, static_cast<int>(longest) * 12 - 2 + 2 * kStatsPad);
-        const int h = std::min<int>(kStatsH, n * kStatsLine + 2 * kStatsPad - 6);
+        const int cell = cell_;                  // pixels per font dot (1, 2 or 3)
+        const int cw = 6 * cell, lh = 10 * cell;  // character advance, line height
+        const int pad = kStatsPad * cell / 2;
+        int xs[kStatsLines] = {}, ys[kStatsLines] = {};
+        int w = 0, h = 0;
+        if (horizontal_) {  // one row: items side by side, those that don't fit in the buffer are left out
+            int x = pad, used = 0;
+            for (int k = 0; k < n; k++) {
+                const int len = static_cast<int>(strlen(lines[k].text)) * cw;
+                if (x + len + pad > static_cast<int>(kStatsW)) break;
+                xs[k] = x;
+                ys[k] = pad;
+                x += len + 2 * cw;
+                used++;
+            }
+            n = used;
+            w = std::max(0, x - 2 * cw + pad);
+            h = 7 * cell + 2 * pad;
+        } else {
+            size_t longest = 0;
+            for (int k = 0; k < n; k++) longest = std::max(longest, strlen(lines[k].text));
+            for (int k = 0; k < n; k++) xs[k] = pad, ys[k] = pad + k * lh;
+            w = std::min<int>(kStatsW, static_cast<int>(longest) * cw - cell + 2 * pad);
+            h = std::min<int>(kStatsH, n * lh + 2 * pad - 3 * cell);
+        }
+        w = std::min<int>(w, kStatsW);
+        h = std::min<int>(h, kStatsH);
+        for (int y = 0; y < h; y++) row_min_[y] = 0x7fff, row_max_[y] = -1;
         const auto put = [&](int x, int y, Rgba c) {
             if (x < 0 || y < 0 || x >= w || y >= h) return;
             px[y * static_cast<int>(kStatsW) + x] = bgra ? Rgba{c.b, c.g, c.r, c.a} : c;
@@ -319,9 +395,9 @@ private:
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++) put(x, y, kBack);
         for (int k = 0; k < n; k++) {
-            int x = kStatsPad;
-            const int y = kStatsPad + k * kStatsLine;
-            for (const char* s = lines[k].text; *s; s++, x += 12) {
+            int x = xs[k];
+            const int y = ys[k];
+            for (const char* s = lines[k].text; *s; s++, x += cw) {
                 const Glyph* g = nullptr;
                 for (const Glyph& f : kFont)
                     if (f.c == *s) g = &f;
@@ -329,8 +405,15 @@ private:
                 for (int r = 0; r < 7; r++)
                     for (int b = 0; b < 5; b++)
                         if (g->rows[r] & (0x10 >> b))
-                            for (int yy = 0; yy < 2; yy++)
-                                for (int xx = 0; xx < 2; xx++) put(x + b * 2 + xx, y + r * 2 + yy, lines[k].color);
+                            for (int yy = 0; yy < cell; yy++)
+                                for (int xx = 0; xx < cell; xx++) {
+                                    put(x + b * cell + xx, y + r * cell + yy, lines[k].color);
+                                    const int py = y + r * cell + yy, px_ = x + b * cell + xx;
+                                    if (py >= 0 && py < h && px_ >= 0 && px_ < w) {
+                                        row_min_[py] = std::min<int16_t>(row_min_[py], static_cast<int16_t>(px_));
+                                        row_max_[py] = std::max<int16_t>(row_max_[py], static_cast<int16_t>(px_));
+                                    }
+                                }
             }
         }
         *bw = static_cast<uint32_t>(w);

@@ -35,6 +35,19 @@ void collect(uintptr_t address, size_t size, std::vector<uint64_t>& keys, std::v
 // MapVirtual dejó sin mapear: se lee como ceros). Lo que no es de un pool virtual, siempre.
 bool fully_mapped(uintptr_t address, size_t size);
 
+// Falta de VMAs. Cada tramo cerrado parte el mapa del proceso (una escritura que salta en medio de uno lo parte en tres),
+// y vm.max_map_count (65530 en muchos móviles) es un tope duro: al llegar, mmap y mprotect fallan con ENOMEM (un alias que no
+// se puede mapear se queda a ceros, y el driver de la GPU tampoco puede mapar lo suyo). Un hilo cuenta los VMAs cuando
+// pueden haber crecido (los avisa al 50, 70 y 85 %) y, por encima del 70 %, llama a relax(). relax() abre los tramos
+// cerrados MÁS CORTOS (cada uno funde sus vecinos: -2 VMAs) hasta bajar al 45 %; lo abierto se da por cambiado y se vuelve a
+// copiar, pero son unos MB, no todos los espejos. Una página que no se puede abrir (ENOMEM) abre el tramo cerrado entero
+// que la rodea, que no necesita partir nada. true si relajó algo. <datos>/no_vma_guard: ni hilo ni relax.
+bool relax(const char* why);
+size_t vmas();           // la última cuenta de VMAs (0: no se sabe)
+size_t vma_limit();      // vm.max_map_count (0: no se sabe)
+uint64_t relaxes();      // cuántas veces se relajó
+uint64_t forced_opens(); // cuántas veces una página sin VMAs para partir abrió su tramo entero
+
 // Perfil: escrituras vigiladas que saltaron, tramos cerrados (llamadas a mprotect) y el tiempo en ellas.
 uint64_t faults();
 uint64_t protects();

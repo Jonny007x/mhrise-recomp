@@ -141,8 +141,20 @@ bool nnsdk::alias_heap_pages(void* dst, const void* src, size_t size) {
     const uintptr_t s = reinterpret_cast<uintptr_t>(src), d = reinterpret_cast<uintptr_t>(dst);
     std::lock_guard lock(g_m);
     if (g_fd < 0 || !size || ((s | d | size) & (page - 1)) || s < g_base || s + size > g_base + kTotalMemory) return false;
-    if (mmap(dst, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, g_fd, static_cast<off_t>(s - g_map)) == MAP_FAILED)
-        return false;
+    auto map = [&] { return mmap(dst, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, g_fd, static_cast<off_t>(s - g_map)); };
+    if (map() == MAP_FAILED) {
+        // ENOMEM here is almost always the process out of VMAs (vm.max_map_count): the write watch splits the map with every
+        // page it closes. Free some (watch::relax) and try again whatever relax answers (it may have just run on another
+        // thread). Without this the range is left unmapped or zero and the game draws garbage.
+        const int err = errno;
+        static int logged = 0;
+        if (logged++ < 8)
+            printf("[os] alias_heap_pages: mmap %p +%zu KB fallo: %s (VMAs %zu de %zu)\n", dst, size >> 10, strerror(err), watch::vmas(),
+                   watch::vma_limit());
+        if (err != ENOMEM) return false;
+        watch::relax("mmap ENOMEM");
+        if (map() == MAP_FAILED) return false;
+    }
     watch::virtual_mapped(d, size, s);
     return true;
 }

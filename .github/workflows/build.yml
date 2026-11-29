@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main, lean]
+    branches: [main, lean, test, test2, test3]
   pull_request:
   workflow_dispatch:
 
@@ -42,9 +42,35 @@ jobs:
       - name: Build APK
         env:
           LUA_LAB: '1'
-        run: bash tools/build_apk.sh
+          # This tree is the test build: always the optimized APK (tools/build_apk.sh RELEASE=1: -O3, stripped, not
+          # debuggable), whatever the branch is called or whether a push or a pull request started the run.
+          RELEASE: '1'
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RELEASE_KS_PASS }}
+        run: |
+          # Sign with the project's release key when the secrets exist (it installs over a release APK), else debug key.
+          if [ "$RELEASE" = 1 ] && [ -n "$KEYSTORE_B64" ] && [ -n "$KS_PASS" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export KEYSTORE="$RUNNER_TEMP/release.jks" KEY_ALIAS=recomp
+          fi
+          bash tools/build_apk.sh
+          rm -f "$RUNNER_TEMP/release.jks"
+      - name: Check it is a release build
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          APK=build/mhriseport.apk
+          ls -l "$APK"
+          unzip -l "$APK" | grep "lib/arm64-v8a/"
+          if "$BT/aapt2" dump badging "$APK" | grep -q "application-debuggable"; then
+            echo "::error::the APK is debuggable (a debug build)"; exit 1
+          fi
+          unzip -p "$APK" lib/arm64-v8a/libnier.so > "$RUNNER_TEMP/libnier.so"
+          DEBUG_SECTIONS=$(readelf -S "$RUNNER_TEMP/libnier.so" | grep -c '\.debug_' || true)
+          echo "libnier.so debug sections: $DEBUG_SECTIONS (a release build has 0)"
+          [ "$DEBUG_SECTIONS" = 0 ] || { echo "::error::libnier.so has debug info (not a release build)"; exit 1; }
+          echo "release build: not debuggable, no debug info" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: mhriseport
+          name: mhriseport-release
           path: build/mhriseport.apk
           if-no-files-found: error

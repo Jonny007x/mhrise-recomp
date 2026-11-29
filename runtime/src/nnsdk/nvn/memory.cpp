@@ -10,6 +10,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstring>
 
 #include "nnsdk/watch.h"
@@ -54,8 +55,18 @@ size_t page_size() {
 
 // Ceros en [p, p + size): páginas anónimas nuevas (lo que hubiera mapeado deja de verse).
 bool map_zeros(void* p, size_t size) {
-    if (mmap(p, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) == MAP_FAILED)
-        return false;
+    auto map = [&] { return mmap(p, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0); };
+    if (map() == MAP_FAILED) {
+        // Out of VMAs (vm.max_map_count): see watch::relax. Free some and try once more.
+        const int err = errno;
+        static int logged = 0;
+        if (logged++ < 8)
+            NVN_LOG("map_zeros: mmap %p +%zu KB fallo: %s (VMAs %zu de %zu)\n", p, size >> 10, strerror(err), nnsdk::watch::vmas(),
+                    nnsdk::watch::vma_limit());
+        if (err != ENOMEM) return false;
+        nnsdk::watch::relax("mmap ENOMEM");
+        if (map() == MAP_FAILED) return false;
+    }
     nnsdk::watch::virtual_mapped(reinterpret_cast<uintptr_t>(p), size, 0);
     return true;
 }
