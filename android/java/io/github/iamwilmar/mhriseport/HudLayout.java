@@ -47,6 +47,7 @@ final class HudLayout {
 
     private final Ini ini;
     private final File folder;
+    float canvasWidth = 1920;  // the interface's canvas, as the renderer last said (wider when the game docks it wide)
 
     HudLayout(Ini ini, File folder) {
         this.ini = ini;
@@ -75,6 +76,14 @@ final class HudLayout {
         if (!list.isFile()) return out;
         try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(list), StandardCharsets.UTF_8))) {
             for (String line; (line = in.readLine()) != null; ) {
+                if (line.startsWith("canvas ")) {
+                    try {
+                        canvasWidth = Float.parseFloat(line.substring(7).trim());
+                    } catch (NumberFormatException ignored) {
+                        // (an old file: 1920)
+                    }
+                    continue;
+                }
                 Piece p = parse(line.replace(' ', ',').replaceFirst(",*\\|,*", "|"), false);
                 if (p == null) continue;
                 for (Piece s : saved)

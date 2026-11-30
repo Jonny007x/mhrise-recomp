@@ -98,19 +98,13 @@ inline bool inside(const Box& small, const Box& big) {
     return small.x0 >= big.x0 && small.x1 <= big.x1 && small.y0 >= big.y0 && small.y1 <= big.y1;
 }
 
-// Wide screen: the picture is stretched sideways by `squeeze` to fill a long screen, and each run of the interface is
-// narrowed by as much about one point, so it keeps its shape. The point keeps a run on its side: one starting on the
-// left third of the canvas narrows toward the left edge, on the right third toward the right, else toward the middle
-// (a whole-screen window too). A run that starts with text (a name over a character, drawn where the 3D puts it)
-// narrows about its own place, so it stays over what it names.
+// A wider (or narrower) picture than 16:9: the interface is stretched with it, and narrowed back by `squeeze` about the
+// middle of the screen, so it keeps its own shape and its 16:9 layout in the middle; the HUD layout's editor takes a
+// piece out into the extra width. A run that starts with text (a name over a character, drawn where the 3D puts it)
+// narrows about its own place instead, so it stays over what it names.
 constexpr float kTextKind = 30.0f;  // (the float after the matrix: the kind of draw, 30 for text)
 
-inline float squeeze_anchor(const Box& first, float kind, Place place) {
-    if (kind == kTextKind) return place.x;
-    const float middle = (first.x0 + first.x1) / 2;
-    if (first.x1 - first.x0 > 1200) return 960;
-    return middle < 640 ? 0 : middle > 1280 ? 1920 : 960;
-}
+inline float squeeze_anchor(float kind, Place place) { return kind == kTextKind ? place.x : 960.0f; }
 
 // A backdrop (a loading screen's picture, a menu's full-screen background) is as wide as the screen: it is meant to
 // fill it, so it keeps the stretch
@@ -151,7 +145,7 @@ inline bool parse_piece(const std::string& text, Piece* out) {
     if (sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f", &p.box.x0, &p.box.y0, &p.box.x1, &p.box.y1, &p.dx, &p.dy, &size) != 7)
         return false;
     p.scale = std::clamp(size, 30.0f, 300.0f) / 100.0f;
-    p.dx = std::clamp(p.dx, -1920.0f, 1920.0f);
+    p.dx = std::clamp(p.dx, -3840.0f, 3840.0f);  // (out into a wide screen's extra width too)
     p.dy = std::clamp(p.dy, -1080.0f, 1080.0f);
     const size_t bar = text.find('|');
     if (bar == std::string::npos) return false;

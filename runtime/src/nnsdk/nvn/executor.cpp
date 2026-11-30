@@ -2466,6 +2466,7 @@ private:
     float hud_squeeze_ = 1.0f;     // Wide screen: the interface narrowed by this, as the picture is stretched by it
     float hud_run_squeeze_x_ = 0;  // (the point the run it is in narrows toward, once its first piece set it)
     bool hud_run_sided_ = false;
+    float hud_canvas_width_ = 1920.0f;  // (the last interface draw's canvas: hud_pieces.txt says it to the editor)
     struct HudRestore {
         float* matrix = nullptr;
         float saved[hud::kMatrixFloats];
@@ -7913,12 +7914,21 @@ void Executor::move_hud_element(const cmd::Draw& d) {
         hud_run_sided_ = false;
     }
     if (!hud_run_sided_ && !backdrop) {  // (the side comes from the run's first piece that isn't a backdrop)
-        hud_run_squeeze_x_ = hud::squeeze_anchor(element.box, m[16] /* (the draw's kind: 30 is text) */, element.place);
+        hud_run_squeeze_x_ = hud::squeeze_anchor(m[16] /* (the draw's kind: 30 is text) */, element.place);
         hud_run_sided_ = true;
     }
     hud_run_piece_ = piece;
     const bool moves = piece >= 0 && hud_layout_on_ && (hud_pieces_[piece].on_screen || hud_pieces_[piece].seen);
-    const float squeeze = hud_squeeze_;
+    // The canvas this draw is laid out on (its projection: 2 / width): wider than 1920 when the game docked the
+    // interface to the picture's shape itself (loader/game_frame.cpp), and then it isn't narrowed back
+    const float across = reinterpret_cast<const float*>(u.address)[16];
+    const float canvas = across > 0.0f ? 2.0f / across : 1920.0f;
+    if (std::fabs(canvas - hud_canvas_width_) > 1.0f) {
+        static int told = 0;
+        if (told++ < 20) NVN_LOG("interface canvas %.0f wide\n", canvas);
+        hud_canvas_width_ = canvas;
+    }
+    const float squeeze = canvas > 1930.0f ? 1.0f : hud_squeeze_;
     if (!moves && (squeeze == 1.0f || backdrop)) return;
     memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
     hud_restore_.matrix = m;
@@ -7947,7 +7957,9 @@ void Executor::end_hud_frame() {
     hud_run_sided_ = false;
     if (hud_editing_ && frame_ % 6 == 0 && !hud_drawn_.empty()) {
         const std::string path = nnsdk::ini::data_dir() + "/hud_pieces.txt";
-        const std::string text = hud::describe(hud::group(hud_drawn_));
+        char canvas[32];
+        snprintf(canvas, sizeof canvas, "canvas %.0f\n", hud_canvas_width_);
+        const std::string text = canvas + hud::describe(hud::group(hud_drawn_));
         if (FILE* f = fopen((path + ".tmp").c_str(), "w")) {
             fwrite(text.data(), 1, text.size(), f);
             fclose(f);

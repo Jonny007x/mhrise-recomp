@@ -103,7 +103,7 @@ final class HudEditor extends View {
     }
 
     private float sx() {
-        return picture.width() / 1920f;
+        return picture.width() / layout.canvasWidth;
     }
 
     private float sy() {
@@ -113,6 +113,7 @@ final class HudEditor extends View {
     // A shape other than 16:9: the renderer narrows (or widens) the interface by this (hud_parts.h squeeze), as the
     // picture is stretched by it
     private float squeeze() {
+        if (layout.canvasWidth > 1930) return 1f;  // (the game laid the interface out at the picture's shape itself)
         float s = picture.width() / picture.height() / (16f / 9f);
         return Math.abs(s - 1f) > 0.01f ? s : 1f;
     }
@@ -120,11 +121,12 @@ final class HudEditor extends View {
     private void frameOf(HudLayout.Piece p, RectF out) {
         float[] b = p.placed();
         float s = squeeze();
-        if (s != 1f) {  // (toward the side it is on, as the renderer does for the piece's run)
-            float width = p.x1 - p.x0, middle = (p.x0 + p.x1) / 2;
-            float a = width > 1200 ? 960 : middle < 640 ? 0 : middle > 1280 ? 1920 : 960;
-            b[0] = a + (b[0] - a) / s;
-            b[2] = a + (b[2] - a) / s;
+        if (s != 1f) {  // (about the middle, as the renderer does: a backdrop keeps the stretch)
+            boolean backdrop = p.x1 - p.x0 >= 1600;
+            if (!backdrop) {
+                b[0] = 960 + (b[0] - 960) / s;
+                b[2] = 960 + (b[2] - 960) / s;
+            }
         }
         out.set(picture.left + b[0] * sx(), picture.top + b[1] * sy(), picture.left + b[2] * sx(), picture.top + b[3] * sy());
     }
@@ -200,7 +202,7 @@ final class HudEditor extends View {
                 if (pinching && e.getPointerCount() >= 2 && startSpan > 0) {
                     p.size = clamp(Math.round(startSize * span(e) / startSpan), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE);
                 } else if (!pinching) {
-                    p.dx = clamp(p.dx + Math.round((e.getX() - lastX) * squeeze() / sx()), -1920, 1920);
+                    p.dx = clamp(p.dx + Math.round((e.getX() - lastX) * squeeze() / sx()), -3840, 3840);
                     p.dy = clamp(p.dy + Math.round((e.getY() - lastY) / sy()), -1080, 1080);
                     lastX = e.getX();
                     lastY = e.getY();
