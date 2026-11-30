@@ -1,9 +1,8 @@
 // See game_frame.h.
 //
-// A native function's address is the TDB's encoded offset for its method plus the same base for every method; the base
-// is where PlayerManager.update is minus its own encoded offset (the offsets only exist once the game has initialised
-// its TDB, so it's worked out on the first frame). Native functions take the VM context first, then the object, then
-// their arguments: via.Camera.set_AspectRatio(context, camera, float).
+// The camera: via.Camera.set_AspectRatio on the main view's camera, through the VM's Invoke with the shape boxed as a
+// System.Single, the same way a script's call goes. The game puts its 16:9 back as it updates the camera, so it is set
+// after that, in BeginRendering, every frame; and back to 16:9 once when the aspect ratio returns to it.
 
 #include "loader/game_frame.h"
 
@@ -16,6 +15,7 @@
 #include "loader/imports.h"
 #include "loader/rise_build.h"
 #include "loader/tdb71.h"
+#include "loader/tls.h"
 
 namespace game_frame {
 namespace {
@@ -24,11 +24,14 @@ constexpr float kGameAspect = 16.0f / 9.0f;
 
 const Module* g_main = nullptr;
 std::unique_ptr<rise::Tdb> g_tdb;
+bool g_hooked = false;                 // (BeginRendering's entry is ours)
+void (*g_begin_rendering)(void*) = nullptr;
 
 struct Camera {
     bool tried = false, ok = false, applied = false;
-    uintptr_t main_view = 0, view_camera = 0, set_aspect = 0;  // native functions
-    float (*picture_aspect)() = nullptr;                        // libnnsdk's: the shape the picture is shown at
+    uintptr_t main_view = 0, view_camera = 0;  // native getters
+    uint32_t set_aspect = 0, single = 0;       // the setter's TDB row, System.Single's type
+    float (*picture_aspect)() = nullptr;       // libnnsdk's: the shape the picture is shown at
 } g_camera;
 
 // The native function of a TDB method, checked to be in main's code
@@ -43,24 +46,65 @@ uintptr_t native(size_t method) {
     return address;
 }
 
+// The VM context of this thread (0: not a thread of the game's VM)
+uintptr_t vm_context() {
+    size_t words = 0;
+    const uintptr_t* layout = tls::observed_layout(words);
+    if (!layout || words <= 4) return 0;
+    int32_t index;
+    memcpy(&index, reinterpret_cast<const char*>(layout) + 0x20, sizeof index);
+    const uintptr_t vm = *reinterpret_cast<const uintptr_t*>(g_main->addr(rise::build::kVmSlot));
+    if (!vm || index < 0 || static_cast<uint32_t>(index) >= *reinterpret_cast<const uint32_t*>(vm + 0x410)) return 0;
+    const auto* table = *reinterpret_cast<const uintptr_t* const*>(vm + 0x408);
+    return table ? table[index] : 0;
+}
+
+// Runs a method through the VM with its arguments boxed; false if the game threw (cleared, as a script's call does)
+bool invoke(uintptr_t context, uint32_t method, uintptr_t receiver, const uintptr_t* arguments, uint32_t count) {
+    auto* exception_frame = *reinterpret_cast<uint8_t**>(context + 0x50);
+    if (!exception_frame || *reinterpret_cast<uintptr_t*>(exception_frame + 0x18)) return false;
+    using Invoke = uintptr_t (*)(uintptr_t, const uint8_t*, uintptr_t, const uintptr_t*, uint32_t);
+    reinterpret_cast<Invoke>(g_main->addr(rise::build::kInvoke))(context, g_tdb->methods.data() + 12ull * method, receiver,
+                                                                 arguments, count);
+    auto& exception = *reinterpret_cast<uintptr_t*>(exception_frame + 0x18);
+    if (!exception) return true;
+    exception = 0;
+    return false;
+}
+
+// A boxed System.Single
+uintptr_t box_single(uintptr_t context, float value) {
+    using Allocate = uintptr_t (*)(uintptr_t, const uint8_t*, int);
+    const uintptr_t box = reinterpret_cast<Allocate>(g_main->addr(rise::build::kAllocate))(
+        context, g_tdb->types.data() + 72ull * g_camera.single, 0);
+    if (!box) return 0;
+    const uintptr_t info = *reinterpret_cast<const uintptr_t*>(box);
+    const int32_t offset = info ? *reinterpret_cast<const int32_t*>(info - 8) : 0;
+    if (offset < 16 || offset > 64) return 0;
+    memcpy(reinterpret_cast<void*>(box + offset), &value, sizeof value);
+    return box;
+}
+
 void resolve_camera() {
     g_camera.tried = true;
     try {
         g_camera.picture_aspect = reinterpret_cast<float (*)()>(nnsdk_symbol("nnsdk_picture_aspect"));
         const uint32_t camera = g_tdb->find("via.Camera");
-        const uint32_t set_aspect = camera ? g_tdb->lookup_method(camera, "set_AspectRatio", 1) : 0;
-        if (!g_camera.picture_aspect || !set_aspect) throw std::runtime_error("no via.Camera.set_AspectRatio");
-        g_camera.set_aspect = native(set_aspect);
+        g_camera.single = g_tdb->find("System.Single");
+        g_camera.set_aspect = camera ? g_tdb->lookup_method(camera, "set_AspectRatio", 1) : 0;
+        if (!g_camera.picture_aspect || !g_camera.set_aspect || !g_camera.single)
+            throw std::runtime_error("no via.Camera.set_AspectRatio");
         g_camera.main_view = native(rise::build::kMainViewMethod);
         g_camera.view_camera = native(rise::build::kViewCameraMethod);
         g_camera.ok = true;
+        printf("[wide] via.Camera.set_AspectRatio found\n");
     } catch (const std::exception& e) {
         printf("[wide] the camera's shape stays the game's: %s\n", e.what());
     }
 }
 
 // The picture's shape for the camera when it isn't the game's 16:9, put back to 16:9 once when it returns
-void update_camera(uint64_t context) {
+void update_camera(uintptr_t context) {
     if (!g_camera.tried) resolve_camera();
     if (!g_camera.ok) return;
     const float shape = g_camera.picture_aspect();
@@ -71,10 +115,49 @@ void update_camera(uint64_t context) {
     const uintptr_t scene = slot ? *reinterpret_cast<const uintptr_t*>(slot) : 0;
     const uintptr_t view = scene ? reinterpret_cast<Get>(g_camera.main_view)(context, scene) : 0;
     const uintptr_t camera = view ? reinterpret_cast<Get>(g_camera.view_camera)(context, view) : 0;
-    if (!camera) return;
-    reinterpret_cast<void (*)(uintptr_t, uintptr_t, float)>(g_camera.set_aspect)(context, camera, wide ? shape : kGameAspect);
-    if (g_camera.applied != wide) printf("[wide] camera at %.3f\n", wide ? shape : kGameAspect);
+    if (!camera) {
+        static bool told = false;
+        if (!told) printf("[wide] no main camera yet (scene %#lx, view %#lx)\n", scene, view), told = true;
+        return;
+    }
+    const float aspect = wide ? shape : kGameAspect;
+    const uintptr_t boxed = box_single(context, aspect);
+    if (!boxed || !invoke(context, g_camera.set_aspect, camera, &boxed, 1)) {
+        static bool told = false;
+        if (!told) printf("[wide] the camera's set_AspectRatio failed (%s)\n", boxed ? "the game threw" : "no box"), told = true;
+        return;
+    }
+    if (g_camera.applied != wide) printf("[wide] camera at %.3f\n", aspect);
     g_camera.applied = wide;
+}
+
+// BeginRendering, then ours
+void after_begin_rendering(void* instance) {
+    g_begin_rendering(instance);
+    if (const uintptr_t context = vm_context()) update_camera(context);
+}
+
+// Puts after_begin_rendering in BeginRendering's slot (once via.Application exists: from the first frame)
+void hook_begin_rendering() {
+    g_hooked = true;
+    const uintptr_t app_slot = *reinterpret_cast<const uintptr_t*>(g_main->addr(rise::build::kApplicationSlot));
+    const uintptr_t app = app_slot ? *reinterpret_cast<const uintptr_t*>(app_slot) : 0;
+    const uintptr_t ro = g_main->addr(g_main->seg_off[1]), ro_end = ro + g_main->seg_size[1];
+    static const char kName[] = "BeginRendering";
+    for (size_t i = 0; app && i < rise::build::kEntryCount; i++) {
+        const uintptr_t row = app + rise::build::kEntryRows + rise::build::kEntryStride * i;
+        const uintptr_t name = *reinterpret_cast<const uintptr_t*>(row);
+        if (name < ro || name + sizeof kName > ro_end || memcmp(reinterpret_cast<const void*>(name), kName, sizeof kName) != 0)
+            continue;
+        auto* slot = reinterpret_cast<void (**)(void*)>(row - 16);
+        const uintptr_t function = reinterpret_cast<uintptr_t>(*slot);
+        if (!function) break;
+        g_begin_rendering = *slot;
+        *slot = after_begin_rendering;
+        printf("[game] following BeginRendering (entry %zu)\n", i);
+        return;
+    }
+    printf("[game] BeginRendering not found: the aspect ratio stretches the picture\n");
 }
 
 }  // namespace
@@ -83,8 +166,9 @@ size_t prepare(const Module& main) {
     try {
         if (memcmp(main.build_id, rise::build::kBuildId, sizeof rise::build::kBuildId) != 0)
             throw std::runtime_error("not the known main");
-        if (main.seg_off[0] != 0 || main.seg_size[0] <= rise::build::kPlayerUpdateRva ||
-            *reinterpret_cast<const uint32_t*>(main.base + rise::build::kPlayerUpdateRva) != rise::build::kPlayerUpdateCode)
+        if (main.seg_off[0] != 0 || main.seg_size[0] <= rise::build::kInvoke ||
+            *reinterpret_cast<const uint32_t*>(main.base + rise::build::kPlayerUpdateRva) != rise::build::kPlayerUpdateCode ||
+            *reinterpret_cast<const uint32_t*>(main.base + rise::build::kInvoke) != rise::build::kInvokeCode)
             throw std::runtime_error("PlayerManager.update isn't where it should be");
         auto tdb = std::make_unique<rise::Tdb>(main);
         const uint32_t manager = tdb->find("snow.player.PlayerManager");
@@ -92,6 +176,7 @@ size_t prepare(const Module& main) {
             throw std::runtime_error("the TDB doesn't match the known build");
         g_tdb = std::move(tdb);
         g_main = &main;
+        printf("[game] per-frame hook on PlayerManager.update\n");
         return rise::build::kPlayerUpdateRva;
     } catch (const std::exception& e) {
         printf("[game] no per-frame hook (%s): the aspect ratio stretches the picture\n", e.what());
@@ -99,9 +184,8 @@ size_t prepare(const Module& main) {
     }
 }
 
-void on_update(uint64_t vm_context, uint64_t) {
-    if (!g_tdb || !vm_context) return;
-    update_camera(vm_context);
+void on_update(uint64_t, uint64_t) {
+    if (g_tdb && !g_hooked) hook_begin_rendering();
 }
 
 }  // namespace game_frame

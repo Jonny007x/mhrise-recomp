@@ -54,10 +54,10 @@ extern "C" void nier_on_probe(uint64_t id, uint64_t* regs, const uint64_t* stub)
     if (id >= g_count) return;
     Probe& p = g_probes[id];
     if (p.player_update) {
-        game_frame::on_update(regs[0], regs[1]);
 #ifdef MHRISE_LUA_DEBUG
-        if (g_lua_hook) on_player_update(regs[0], regs[1]);
+        if (g_lua_hook) on_player_update(regs[0], regs[1]);  // (first: it checks via.Application's entries are the game's)
 #endif
+        game_frame::on_update(regs[0], regs[1]);
         return;
     }
     const uint32_t n = p.hits++;
