@@ -361,7 +361,9 @@ The Lua scripting for mods, PC mod import (resource and Lua mods, zip, rar and 7
 for blood splashes turning into big patches and some collision particles drawn hugely magnified come from
 [yun-wulian](https://github.com/yun-wulian)'s fork, [yun-wulian/mhrise-recomp](https://github.com/yun-wulian/mhrise-recomp)
 (its commits up to 2026-11-22, merged with their history). Their NVN/Vulkan resource work behind those fixes came
-with it.
+with it. From their later work (to 2026-11-30): Lua hooks on methods that share one entry with a plain return, the
+touch controls refresh rate setting, the app declared as a game to Android, and the fix for draws skipped while their
+shader translates (taken here for the passes not drawn every frame, so the common case stays smooth).
 
 Custom quests use the file format of Fexty's [Quest Loader](https://github.com/Fexty12573/RiseQuestLoader) and load
 the way it loads them (written again here on the Lua runtime, not its code).

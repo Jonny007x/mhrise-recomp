@@ -981,8 +981,14 @@ struct QueueState {
     const ProgramStage* stages[kStages] = {};  // por nvnshader::Stage
     uint64_t stage_generation[kStages] = {};
     // NVN stage bits (BindProgram) whose bound program has a stage still translating in the background
-    // (translate_or_queue): draws wait until it's ready.
+    // (translate_or_queue): draws wait until it's ready, or translate it themselves (pending_shaders_wait).
     uint32_t pending_stages = 0;
+    struct PendingShader {
+        ProgramStage* stage;
+        uint64_t generation;
+        uint32_t bits;  // the BindProgram's stage bits
+    };
+    std::vector<PendingShader> pending_shaders;
     BlendState blend[8]{};
     ColorState color{};
     ChannelMaskState masks{0xFFFFFFFF};
@@ -1193,6 +1199,7 @@ private:
     void apply(const Command& c);
     void draw(const cmd::Draw& d);
     void draw_unmoved(const cmd::Draw& d);
+    bool pending_shaders_ready();
     void clear_color(const cmd::ClearColor& c);
     void clear_depth_stencil(const cmd::ClearDepthStencil& c);
     void clear_texture(const cmd::ClearTexture& c);
@@ -3836,6 +3843,8 @@ void Executor::apply(const Command& c) {
                     if (v.stages & (1 << b)) st_.stages[static_cast<int>(kBits[b])] = nullptr;
                 if (v.stages & 32) st_.compute = nullptr;
                 st_.pending_stages &= ~static_cast<uint32_t>(v.stages);
+                std::erase_if(st_.pending_shaders,
+                              [&](const QueueState::PendingShader& p) { return (p.bits & static_cast<uint32_t>(v.stages)) != 0; });
                 // El compute va aparte: st_.stages solo lleva las etapas del pipeline gráfico.
                 if (v.program)
                     for (ProgramStage& ps : v.program->stages)
@@ -3846,6 +3855,7 @@ void Executor::apply(const Command& c) {
                                 LoadTimer timer(*this, kLdShader);  // solo la primera vez (traducir o de la caché)
                                 if (translate_or_queue(ps) == 1) {
                                     st_.pending_stages |= static_cast<uint32_t>(v.stages) & 31u;
+                                    st_.pending_shaders.push_back({&ps, v.program->generation, static_cast<uint32_t>(v.stages) & 31u});
                                     return false;
                                 }
                                 return ps.module != VK_NULL_HANDLE;
@@ -8132,12 +8142,37 @@ void Executor::draw(const cmd::Draw& in) {
     restore_hud_element();
 }
 
+// A draw whose shader is still translating in the background is skipped: in a pass drawn every frame it shows a frame
+// or two later and the game doesn't stop. A pass that isn't redrawn every frame (the glow and the other textures the
+// game draws once and then only reads) would keep that hole, so there the draw translates its shaders itself and goes
+// ahead: a pause of a few ms, the first time only. (After yun-wulian's fix, which waits in every pass.)
+bool Executor::pending_shaders_ready() {
+    auto recurring = [&](const Texture* t) {
+        if (!t) return true;
+        return t->rt_frame == frame_ ? t->rt_recurring : t->rt_frame && frame_ - t->rt_frame <= 2;
+    };
+    bool every_frame = st_.rt.count > 0 || st_.rt.depth;
+    for (int i = 0; i < st_.rt.count && i < 8; i++) every_frame &= recurring(st_.rt.colors[i]);
+    every_frame &= recurring(st_.rt.depth);
+    if (every_frame) return false;
+    for (const QueueState::PendingShader& p : st_.pending_shaders) {
+        LoadTimer timer(*this, kLdShader);
+        ensure_translated(*p.stage);  // (from the cache, if the background thread got there first)
+        if (!p.stage->module) return false;
+        st_.stages[static_cast<int>(p.stage->shader.stage)] = p.stage;
+        st_.stage_generation[static_cast<int>(p.stage->shader.stage)] = p.generation;
+    }
+    st_.pending_shaders.clear();
+    st_.pending_stages = 0;
+    return true;
+}
+
 void Executor::draw_unmoved(const cmd::Draw& in) {
     if (!st_.render_enabled) {
         if (frame_ == trace_frame_) prof_disabled_draws_++;
         return;
     }
-    if (st_.pending_stages) {  // a shader of this program is still translating in the background (translate_or_queue)
+    if (st_.pending_stages && !pending_shaders_ready()) {  // still translating in the background (translate_or_queue)
         g_drop_stats.draws_skipped.fetch_add(1, std::memory_order_relaxed);
         return;
     }
