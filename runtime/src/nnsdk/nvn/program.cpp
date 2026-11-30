@@ -406,10 +406,8 @@ bool translate_stage(nvn::ProgramStage& out, uint64_t previous_stores = ~0ull, i
             return driver.driverID == VK_DRIVER_ID_MESA_PANVK;
         }();
         // El driver de ARM sin draw-indirect-count (Dimensity 720): sin ellas el culling de la GPU da cuentas malas y,
-        // con exact draw counts, faltaba el suelo; con ellas salía bien. That culling is off on Mali now (game_tweaks.cpp),
-        // and with them that driver lit scenes by their glowing parts only (the forward pass's light lists came out
-        // empty): so there they come with the culling only, when gpu_occlusion turns it back on.
-        const bool old_arm = !c->draw_indexed_indirect_count && c->props.vendorID == 0x13B5 && NVN_FLAG("gpu_occlusion");
+        // con exact draw counts, faltaba el suelo; con ellas salía bien. Ahí también por defecto.
+        const bool old_arm = !c->draw_indexed_indirect_count && c->props.vendorID == 0x13B5;
         const bool short_ok = NVN_FLAG("short_subgroups") || ((panvk || old_arm) && !NVN_FLAG("no_short_subgroups"));
         if (options.subgroup_size < 32 && !short_ok) {
             static bool logged = false;

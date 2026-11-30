@@ -1384,11 +1384,6 @@ private:
     std::unordered_set<uint64_t> cutout_meshes_;
     static constexpr uint32_t kDepthEqual = 3, kDepthLequal = 4, kDepthGequal = 7;  // NVNdepthFunc  // DEPURACIÓN: al acabar el frame trazado, quién lee el primer contador condicional
     std::vector<std::pair<Texture*, uint32_t>> tex_dumps_;  // DEPURACIÓN: texturas por volcar (NIER_VOLCAR_TEX)
-    // Captures: the 3D textures compute shaders write (the lights' grid and probes), saved whole the first time a draw
-    // samples them after each write, so two captures show whether the lights' culling or the pass using it went wrong.
-    std::vector<std::pair<Texture*, uint32_t>> volume_dumps_;
-    std::unordered_set<uint32_t> compute_volumes_, volumes_dumped_;
-    uint32_t volume_seq_ = 0;
     // DEPURACIÓN (<datos>/verbose_log): estado pequeño (≤ 64 bytes) que escriben los compute (la exposición automática de MH
     // Rise y su historial): cada 30 frames su valor en la GPU y en la memoria del juego, y tras cada compactación, para
     // ver cada cuánto se mide, si converge y si se pierde.
@@ -6445,8 +6440,6 @@ bool Executor::resolve_texture(Stage s, const Resource& r, Texture*& tex, Textur
                    " max " + std::to_string(mx);
         }
         const char* to_dump = frame_ == trace_frame_ ? debug_var("NIER_VOLCAR_TEX", trace_frame_) : nullptr;  // fichero o entorno
-        if (tex && frame_ == trace_frame_ && compute_volumes_.count(texture_id) && volumes_dumped_.insert(texture_id).second)
-            volume_dumps_.emplace_back(tex, texture_id);
         if (tex && to_dump && *to_dump &&  // DEPURACIÓN: volcar esas texturas
             (std::string(",") + to_dump + ",").find("," + std::to_string(texture_id) + ",") != std::string::npos &&
             std::find(tex_dumps_.begin(), tex_dumps_.end(), std::make_pair(tex, texture_id)) == tex_dumps_.end())
@@ -6844,10 +6837,6 @@ bool Executor::resolve_image(Stage s, const ProgramStage& ps, const Resource& r,
     }
     if (tex && r.is_written && (tex->desc.target == kTargetCube || tex->desc.target == kTargetCubeArray))
         note_cube_write(*tex, v, "imagen de un shader", nullptr, ps.print, frame_);
-    if (tex && r.is_written && s == Stage::Compute && tex->desc.target == kTarget3D) {
-        compute_volumes_.insert(id);
-        volumes_dumped_.erase(id);  // written again: the next draw that samples it gets its own dump
-    }
     if (tex && r.is_written) {  // DEPURACIÓN: qué shader escribe qué textura (los volúmenes de luz que hace la GPU)
         static std::set<std::pair<uint64_t, uint32_t>> written;
         if (written.size() < 96 && written.insert({ps.print, id}).second)
@@ -8788,17 +8777,6 @@ void Executor::draw_unmoved(const cmd::Draw& in) {
     }
     prof_mark(0, prof_t);
     auto prof_s = prof_t;  // los tramos de "pipeline" (prof_split)
-    for (auto& [tex, id] : volume_dumps_) {
-        split_why_ = "volcado (depuración)";
-        end_render_pass();
-        st_.rt_dirty = true;
-        const VkExtent2D at = target_extent();
-        NVN_LOG("F volume %u, sampled by draw #%llu in a %ux%u pass:\n", id, static_cast<unsigned long long>(traced_draws_),
-                at.width, at.height);
-        dump_volume(*tex, "f" + std::to_string(frame_) + "_vol" + std::to_string(id) + "_" + std::to_string(volume_seq_++));
-        begin();
-    }
-    volume_dumps_.clear();
     for (auto& [tex, id] : tex_dumps_)  // DEPURACIÓN (NIER_VOLCAR_TEX), ya subidas
         if (tex) {
             split_why_ = "volcado (depuración)";
@@ -12903,7 +12881,6 @@ void Executor::dump_frame(Texture* presented) {
     if (log_state_ && frame_ % 30 == 0 && !small_state_.empty()) log_small_state("cada 30 frames");
     frame_targets_.clear();
     frame_uploads_.clear();
-    if (frame_ == trace_frame_) volumes_dumped_.clear(), volume_seq_ = 0;
     if (frame_ % 300 == 0)  // los args de frames viejos ya no sirven
         for (auto it = culled_draws_.begin(); it != culled_draws_.end();)
             it = frame_ - it->second.frame > 2 ? culled_draws_.erase(it) : std::next(it);
