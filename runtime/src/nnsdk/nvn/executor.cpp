@@ -57,6 +57,7 @@
 #include "nnsdk/nvn/shaders/spirv.h"
 #include "nvn_traductor_huella.h"  // NVN_TRADUCTOR_HUELLA: los registros del precalentado son de este traductor
 #include "nnsdk/ini.h"
+#include "nnsdk/nvn/hud_parts.h"
 
 namespace nvn {
 
@@ -1188,6 +1189,7 @@ private:
     void finish();
     void apply(const Command& c);
     void draw(const cmd::Draw& d);
+    void draw_unmoved(const cmd::Draw& d);
     void clear_color(const cmd::ClearColor& c);
     void clear_depth_stencil(const cmd::ClearDepthStencil& c);
     void clear_texture(const cmd::ClearTexture& c);
@@ -2451,6 +2453,16 @@ private:
     std::vector<std::pair<uint32_t, uint32_t>> probe_hide_;
     uint32_t probe_index_ = 0;
     uint32_t probe_tail_skip_ = 0, probe_tail_count_ = 0;
+    // The HUD layout (hud_parts.h): each part's placement from mhr.ini, and the element moved for the draw under way
+    // (put back as the draw ends, so the game's own value is what the next draw starts from)
+    hud::Placement hud_moves_[hud::kPartCount];
+    bool hud_layout_on_ = false;
+    struct HudRestore {
+        float* matrix = nullptr;
+        float saved[hud::kMatrixFloats];
+    } hud_restore_;
+    void move_hud_element();
+    void restore_hud_element();
     void refresh_probe_hide();
     // Perfil: tiempo total en run() (incluye la espera a la GPU) y en las esperas a la GPU.
     uint64_t prof_run_us_ = 0, prof_gpu_wait_us_ = 0, prof_submits_ = 0, prof_draws_ = 0;
@@ -7825,6 +7837,33 @@ void Executor::trace_draw(const cmd::Draw& d) {
     }
 }
 
+// The HUD layout: if this draw is one of the HUD's (its vertex shader, into the 1280x720 UI target, no depth) and its
+// element sits in a part the player moved, its world matrix is moved for this draw only
+void Executor::move_hud_element() {
+    hud_restore_.matrix = nullptr;
+    if (!hud_layout_on_) return;
+    const ProgramStage* vs = st_.stages[static_cast<int>(Stage::Vertex)];
+    if (!vs || vs->print != hud::kHudVertexPrint || st_.rt.depth || st_.rt.count < 1 || !st_.rt.colors[0]) return;
+    if (st_.rt.colors[0]->desc.width != 1280 || st_.rt.colors[0]->desc.height != 720) return;
+    const BufferRange& u = st_.bindings[static_cast<int>(Stage::Vertex)].uniforms[0];
+    if (!u.address || u.size < (hud::kMatrixFloat + hud::kMatrixFloats) * sizeof(float)) return;
+    float* m = reinterpret_cast<float*>(u.address) + hud::kMatrixFloat;
+    const int part = hud::part_at(m[12], m[13]);
+    if (part < 0 || !hud_moves_[part].moved()) return;
+    memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
+    hud_restore_.matrix = m;
+    hud::place(m, hud::kParts[part], hud_moves_[part]);
+    copied_.invalidate(u.address, u.size);
+}
+
+void Executor::restore_hud_element() {
+    if (!hud_restore_.matrix) return;
+    memcpy(hud_restore_.matrix, hud_restore_.saved, sizeof hud_restore_.saved);
+    const BufferRange& u = st_.bindings[static_cast<int>(Stage::Vertex)].uniforms[0];
+    copied_.invalidate(u.address, u.size);
+    hud_restore_.matrix = nullptr;
+}
+
 // mhr.ini hud_probe_hide: draw numbers or ranges ("12-20,33") to leave out, live (read every 30 frames)
 void Executor::refresh_probe_hide() {
     probe_hide_.clear();
@@ -7836,6 +7875,18 @@ void Executor::refresh_probe_hide() {
         NVN_LOG("HUD probe: hiding %u draws, %u back from the last (the last frame had %u draws)\n", count, skip, probe_total_);
     probe_tail_skip_ = skip;
     probe_tail_count_ = count;
+    hud_layout_on_ = nnsdk::ini::on(values, "hud_layout", false);
+    for (int i = 0; i < hud::kPartCount; i++) {
+        hud::Placement p;
+        const auto part = values.find(std::string("hud_move.") + hud::kParts[i].key);  // "dx,dy,size %"
+        float dx = 0, dy = 0, size = 100;
+        if (part != values.end() && sscanf(part->second.c_str(), "%f,%f,%f", &dx, &dy, &size) == 3) {
+            p.dx = std::clamp(dx, -1920.0f, 1920.0f);
+            p.dy = std::clamp(dy, -1080.0f, 1080.0f);
+            p.scale = std::clamp(size, 30.0f, 200.0f) / 100.0f;
+        }
+        hud_moves_[i] = p;
+    }
     const auto it = values.find("hud_probe_hide");
     if (it == values.end()) return;
     const char* text = it->second.c_str();
@@ -7923,6 +7974,12 @@ static bool absurd_draw(uint32_t count, uint32_t instances) {
 }
 
 void Executor::draw(const cmd::Draw& in) {
+    move_hud_element();
+    draw_unmoved(in);
+    restore_hud_element();
+}
+
+void Executor::draw_unmoved(const cmd::Draw& in) {
     if (!st_.render_enabled) {
         if (frame_ == trace_frame_) prof_disabled_draws_++;
         return;

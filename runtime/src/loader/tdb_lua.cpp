@@ -1,7 +1,6 @@
 #include "loader/tdb_lua.h"
 #include "loader/application_lua.h"
 #include "loader/imports.h"
-#include "loader/hud_layout.h"
 #include "loader/live_read.h"
 #include "loader/lua_explorer.h"
 #include "loader/lua_data.h"
@@ -641,7 +640,6 @@ void on_player_update(uintptr_t context, uintptr_t manager) {
     }
   });
   rise::drain_managed_releases();
-  if (resident_frame) rise::hud_layout_tick(*resident_frame);
   if (!p.pending.load(std::memory_order_relaxed))
     return;
   unsigned pending = p.pending.exchange(0);

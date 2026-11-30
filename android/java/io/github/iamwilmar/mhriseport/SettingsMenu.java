@@ -202,51 +202,49 @@ final class SettingsMenu {
     private HudLayout hudLayout;
     private boolean hudPage;  // showing the HUD layout's element list in place of the Display section
 
-    // Settings → Display → HUD layout: the elements the script found, each with an offset and a size
+    // Settings → Display → HUD layout: each part of the game's HUD with an offset and a size
     private void buildHudLayout() {
-        if (hudLayout == null) hudLayout = new HudLayout(ini, folder);
+        if (hudLayout == null) hudLayout = new HudLayout(ini);
         action(tr("‹ Back", "‹ 返回"), tr("Back to the display settings.", "返回显示设置。"), () -> {
             hudPage = false;
             build();
         });
-        note(tr("Offsets are in pixels of the 1920 x 1080 layout: positive moves right / down. Changes show within a second. "
-                + "Scenes the game hasn't shown yet aren't listed: open the quest or village first, then come back.",
-                "偏移量以 1920 x 1080 布局的像素为单位：正值向右 / 向下。修改在一秒内生效。游戏尚未显示过的界面不会列出：请先进入任务或村庄再回来。"));
-        List<HudLayout.Element> elements = hudLayout.elements();
-        if (elements.isEmpty()) note(tr("No HUD elements found yet. The list fills in while the game is running.", "尚未发现 HUD 元素。游戏运行时会逐步补全列表。"));
-        for (HudLayout.Element e : elements) {
-            header(e.label());
-            number(tr("Horizontal", "水平"), tr("Move this element left or right.", "左右移动此元素。"), -HudLayout.MAX_OFFSET, HudLayout.MAX_OFFSET, 10, " px",
-                    () -> e.x, v -> { e.x = v; hudLayout.save(e); });
-            number(tr("Vertical", "垂直"), tr("Move this element up or down.", "上下移动此元素。"), -HudLayout.MAX_OFFSET, HudLayout.MAX_OFFSET, 10, " px",
-                    () -> e.y, v -> { e.y = v; hudLayout.save(e); });
-            number(tr("Size", "大小"), tr("Scale this element.", "缩放此元素。"), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE, 5, " %",
-                    () -> e.size, v -> { e.size = v; hudLayout.save(e); });
+        note(tr("Offsets are in pixels of the 1920 x 1080 HUD: positive moves right / down. Changes show within a second, "
+                + "in a hunt.", "偏移量以 1920 x 1080 的 HUD 像素为单位：正值向右 / 向下。修改在一秒内生效（狩猎中）。"));
+        String[][] names = {
+            {"Health and stamina", "体力与耐力"}, {"Wirebug and ammo", "翔虫与弹药"}, {"Buddies", "随从"},
+            {"Monster icons", "怪物图标"}, {"Item bar", "道具栏"}, {"Quest target", "任务目标"}, {"Minimap", "小地图"}};
+        for (int i = 0; i < HudLayout.KEYS.length; i++) {
+            final HudLayout.Part p = hudLayout.part(HudLayout.KEYS[i]);
+            header(tr(names[i][0], names[i][1]));
+            number(tr("Horizontal", "水平"), tr("Move this part left or right.", "左右移动此部分。"), -HudLayout.MAX_DX, HudLayout.MAX_DX, 10, " px",
+                    () -> p.dx, v -> { p.dx = v; hudLayout.save(p); });
+            number(tr("Vertical", "垂直"), tr("Move this part up or down.", "上下移动此部分。"), -HudLayout.MAX_DY, HudLayout.MAX_DY, 10, " px",
+                    () -> p.dy, v -> { p.dy = v; hudLayout.save(p); });
+            number(tr("Size", "大小"), tr("Scale this part toward its corner of the screen.", "朝屏幕角落缩放此部分。"), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE, 5, " %",
+                    () -> p.size, v -> { p.size = v; hudLayout.save(p); });
         }
-        action(tr("Reset all", "全部重置"), tr("Every element back to where the game puts it.", "所有元素恢复为游戏默认位置。"), () -> {
+        action(tr("Reset all", "全部重置"), tr("Every part back to where the game puts it.", "所有部分恢复为游戏默认位置。"), () -> {
             hudLayout.resetAll();
             build();
         });
     }
 
     private void buildDisplay() {
-        if (hudPage && GameActivity.luaBuild(activity)) {
+        if (hudPage) {
             buildHudLayout();
             return;
         }
-        if (GameActivity.luaBuild(activity)) {
-            if (hudLayout == null) hudLayout = new HudLayout(ini, folder);
-            header(tr("HUD layout", "HUD 布局"));
-            toggle(tr("Move HUD elements", "自定义 HUD 位置"), tr("Lets you move and resize the game's own HUD: health, items, the minimap and the rest. "
-                    + "Needs the game to be running once to find the elements. Works while you are in a village or a quest.",
-                    "允许移动并缩放游戏自带的 HUD：生命值、道具栏、小地图等。需要先运行一次游戏以发现这些元素。"),
-                    () -> hudLayout.enabled() ? 1 : 0, v -> hudLayout.setEnabled(v == 1));
-            action(tr("Edit HUD elements ›", "编辑 HUD 元素 ›"), tr("Position and size of each element.", "每个元素的位置与大小。"), () -> {
-                hudPage = true;
-                build();
-                scroll.scrollTo(0, 0);
-            });
-        }
+        if (hudLayout == null) hudLayout = new HudLayout(ini);
+        header(tr("HUD layout", "HUD 布局"));
+        toggle(tr("Move HUD parts", "自定义 HUD 位置"), tr("Lets you move and resize the parts of the game's HUD: health, the item bar, the "
+                + "minimap and the rest.", "允许移动并缩放游戏 HUD 的各部分：体力、道具栏、小地图等。"),
+                () -> hudLayout.enabled() ? 1 : 0, v -> hudLayout.setEnabled(v == 1));
+        action(tr("Edit HUD parts ›", "编辑 HUD 部分 ›"), tr("Position and size of each part.", "每个部分的位置与大小。"), () -> {
+            hudPage = true;
+            build();
+            scroll.scrollTo(0, 0);
+        });
         header(tr("Menu", "菜单"));
         String language = tr("Menu language", "菜单语言");
         int selected = chinese ? 1 : 0;

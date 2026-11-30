@@ -15,4 +15,6 @@ bar, the item bar, the minimap. The probe finds that out.
    does.
 4. **Send** `log.txt` with the trace in it and the list of what you found.
 
-With that list a part can be moved by changing where its draws place their vertices, as the MHGU port does.
+What the traces showed: the HUD's vertices are local to each element, and the element's place is the world matrix in the
+vertex shader's first constant buffer (floats 32..47, the place at 44..45, in a 1920x1080 canvas). `hud_parts.h` sorts
+elements into parts by that place and moves the matrix for the draw; a new part is a new box there.

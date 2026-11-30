@@ -26,10 +26,5 @@ int write_descriptor_field(lua_State *);
 int descriptor_runtime_type(lua_State *);
 int descriptor_create_instance(lua_State *);
 uintptr_t current_vm_context(const Module &);
-// Lua-free calls into the game's VM (live_read.cpp), for native features such as hud_layout.cpp
-uint32_t vm_object_type(ReadFrame &, uintptr_t object);
-bool vm_is_a(ReadFrame &, uintptr_t object, uint32_t type);
-uintptr_t vm_box(ReadFrame &, uint32_t value_type, const void *bytes, size_t length);
-uintptr_t vm_invoke(ReadFrame &, uint32_t method, uintptr_t receiver, std::span<const uintptr_t> arguments);
 void drain_managed_releases();
 } // namespace rise
