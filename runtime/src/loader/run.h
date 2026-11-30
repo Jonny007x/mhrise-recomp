@@ -9,6 +9,7 @@ struct RunConfig {
     bool list_stubs = false;
     int watchdog_seconds = 15;       // <= 0: sin watchdog
     void* native_window = nullptr;   // ANativeWindow* en la APK; nullptr en la terminal
+    int window_width = 0, window_height = 0;  // its size as the game starts (the aspect ratio: game_window.cpp)
     struct NnsdkInput* input = nullptr;  // mando (APK)
     struct NnsdkWindow* window_state = nullptr;  // la ventana cuando cambia (APK)
     struct NnsdkText* text_input = nullptr;          // el teclado (APK)

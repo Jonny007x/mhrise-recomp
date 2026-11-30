@@ -7,13 +7,10 @@
 // y la imagen de copyright no tienen dónde ir.
 
 #include <sys/system_properties.h>
-#include <android/native_window.h>
 #include <jni.h>
 #include <unistd.h>
 #include <time.h>
 
-#include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -137,22 +134,6 @@ bool docked() {
     }();
     return on;
 }
-
-float display_shape() {
-    static const float shape = [] {
-        float s = 0.0f;
-        if (nnsdk::ini::on("aspect_4_3")) s = 4.0f / 3.0f;
-        else if (nnsdk::ini::on("aspect_16_10")) s = 16.0f / 10.0f;
-        else if (nnsdk::ini::on("aspect_21_9")) s = 21.0f / 9.0f;
-        else if (nnsdk::ini::on("aspect_stretch")) {
-            auto* window = static_cast<ANativeWindow*>(nnsdk::host().native_window);
-            const int w = window ? ANativeWindow_getWidth(window) : 0, h = window ? ANativeWindow_getHeight(window) : 0;
-            if (w > 0 && h > 0) s = static_cast<float>(std::max(w, h)) / static_cast<float>(std::min(w, h));
-        }
-        return s >= 1.2f && s <= 3.6f && std::fabs(s / (16.0f / 9.0f) - 1.0f) > 0.01f ? s : 0.0f;
-    }();
-    return shape;
-}
 }  // namespace nnsdk
 
 namespace nn::oe {
@@ -162,16 +143,10 @@ PerformanceMode GetPerformanceMode() { return nnsdk::docked() ? PerformanceMode_
 FocusState GetCurrentFocusState() { return g_activity.foreground() ? FocusState_InFocus : FocusState_Background; }
 bool IsCpuOverclockEnabled() { return false; }
 
-// The handheld's 720p, or the TV's 1080p when docked: as wide as the aspect ratio (Settings → Display → Aspect ratio)
-// makes it, so the game renders its scene and lays out its interface at that shape itself, as the PC version does at
-// 21:9 (the height stays, the width grows, rounded to 16). The game sizes its views from this as it starts.
+// The handheld's 720p, or the TV's 1080p when docked.
 void GetDefaultDisplayResolution(int* width, int* height) {
     *height = nnsdk::docked() ? 1080 : 720;
     *width = nnsdk::docked() ? 1920 : 1280;
-    const float shape = nnsdk::display_shape();
-    if (shape > 0.0f) *width = static_cast<int>(std::lround(*height * shape / 16.0f)) * 16;
-    static bool told = false;
-    if (!told) printf("[display] the game's screen: %dx%d\n", *width, *height), told = true;
 }
 void GetDefaultDisplayResolutionChangeEvent(os::SystemEvent*) {}
 
