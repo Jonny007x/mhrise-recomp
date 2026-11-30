@@ -8213,9 +8213,12 @@ void Executor::draw(const cmd::Draw& in) {
                 const float* f = reinterpret_cast<const float*>(u.address);
                 std::string vals;
                 char b[24];
-                for (size_t i = 0; i < std::min<size_t>(u.size / 4, 16); i++) snprintf(b, sizeof b, " %.3g", f[i]), vals += b;
-                NVN_LOG("F   %s ubo%d (%llu bytes):%s\n", nvnshader::stage_name(static_cast<Stage>(st)), k,
-                        static_cast<unsigned long long>(u.size), vals.c_str());
+                // (the HUD probe: a vertex shader's whole buffer for 2D draws, where the element's place on the screen is)
+                const bool flat = st == static_cast<int>(Stage::Vertex) && !st_.rt.depth;
+                const size_t shown = std::min<size_t>(u.size / 4, flat ? 64 : 16);
+                for (size_t i = 0; i < shown; i++) snprintf(b, sizeof b, " %.4g", f[i]), vals += b;
+                NVN_LOG("F   %s ubo%d %#llx (%llu bytes):%s\n", nvnshader::stage_name(static_cast<Stage>(st)), k,
+                        static_cast<unsigned long long>(u.address), static_cast<unsigned long long>(u.size), vals.c_str());
             }
         }
     }
