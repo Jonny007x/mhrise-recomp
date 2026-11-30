@@ -240,7 +240,12 @@ final class SettingsMenu {
         toggle(tr("Move HUD parts", "自定义 HUD 位置"), tr("Lets you move and resize the parts of the game's HUD: health, the item bar, the "
                 + "minimap and the rest.", "允许移动并缩放游戏 HUD 的各部分：体力、道具栏、小地图等。"),
                 () -> hudLayout.enabled() ? 1 : 0, v -> hudLayout.setEnabled(v == 1));
-        action(tr("Edit HUD parts ›", "编辑 HUD 部分 ›"), tr("Position and size of each part.", "每个部分的位置与大小。"), () -> {
+        action(tr("Drag to edit", "拖动编辑"), tr("A frame over each part of the HUD: drag it with one finger, size it with two or with − and +. "
+                + "Best in a hunt, where the HUD shows.", "HUD 每个部分上显示一个框：单指拖动，双指或 − / + 缩放。最好在狩猎中使用，此时 HUD 可见。"), () -> {
+            dialog.dismiss();
+            activity.editHud();
+        });
+        action(tr("Edit by numbers ›", "按数值编辑 ›"), tr("Position and size of each part, as numbers.", "以数值设置每个部分的位置与大小。"), () -> {
             hudPage = true;
             build();
             scroll.scrollTo(0, 0);

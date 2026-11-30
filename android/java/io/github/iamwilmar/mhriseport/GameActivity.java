@@ -424,6 +424,39 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         applyTurbo(true);
     }
 
+    // The HUD layout's drag editor (HudEditor.java), over everything else until Done
+    private HudEditor hudEditor;
+    void editHud() {
+        if (hudEditor != null || isFinishing()) return;
+        View decor = getWindow().getDecorView();
+        if (decor.getWindowToken() == null) return;
+        if (pad != null) pad.releaseAll();
+        hudEditor = new HudEditor(this, new Ini(SettingsMenu.gameFolder(this)), SettingsMenu.usesChinese(this), this::closeHudEditor);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+        lp.token = decor.getWindowToken();
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        lp.setTitle("hud editor");
+        try {
+            getWindowManager().addView(hudEditor, lp);
+        } catch (RuntimeException e) {
+            System.err.println("[hud] couldn't open the HUD editor: " + e);
+            hudEditor = null;
+        }
+    }
+
+    private void closeHudEditor() {
+        if (hudEditor == null) return;
+        try {
+            getWindowManager().removeView(hudEditor);
+        } catch (RuntimeException ignored) {
+            // (already gone with the window)
+        }
+        hudEditor = null;
+    }
+
     void startEditing() {
         pad.releaseAll();
         pad.editing = true;

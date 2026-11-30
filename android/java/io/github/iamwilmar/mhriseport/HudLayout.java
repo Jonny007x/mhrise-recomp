@@ -11,6 +11,12 @@ final class HudLayout {
 
     // The parts, in the order of hud_parts.h's table (the keys must match)
     static final String[] KEYS = {"health", "gauges", "party", "monsters", "items", "quest", "map"};
+    // Where each part shows on the canvas by default (x0, y0, x1, y1), for the editor's frames, and the point it is sized
+    // about (hud_parts.h's anchors). The renderer's boxes are wider: they only have to hold each element's place.
+    static final float[][] FRAMES = {
+        {0, 0, 1250, 180}, {300, 95, 700, 175}, {20, 200, 340, 300}, {1640, 15, 1920, 160},
+        {1360, 860, 1920, 1060}, {0, 395, 500, 450}, {0, 520, 450, 1062}};
+    static final float[][] ANCHORS = {{0, 0}, {300, 95}, {0, 190}, {1920, 0}, {1920, 1080}, {0, 390}, {0, 1080}};
 
     static final class Part {
         final String key;
