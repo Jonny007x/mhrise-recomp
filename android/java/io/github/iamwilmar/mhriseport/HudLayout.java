@@ -1,40 +1,56 @@
 package io.github.iamwilmar.mhriseport;
 
-// The HUD layout (Settings → Display → HUD layout): where each part of the game's HUD sits and how big it is. Kept in
-// mhr.ini: hud_layout = 1 turns it on, and hud_move.<part> = "dx,dy,size" for each part moved, read by the renderer
-// about once a second (runtime/src/nnsdk/nvn/hud_parts.h), so a change shows while the game runs.
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+// The HUD layout (Settings → Display → HUD layout): pieces of the game's interface the player moved and sized, kept in
+// mhr.ini as hud_piece.N = "x0,y0,x1,y1,dx,dy,size|ax:ay ax:ay ..." and read by the renderer
+// (runtime/src/nnsdk/nvn/hud_parts.h says what a piece is). While the editor is open (hud_editing = 1) the renderer
+// writes the pieces it is drawing to hud_pieces.txt, which is what the editor puts its frames on.
 //
-// Offsets are in pixels of the game's 1920x1080 HUD canvas; the size is a percentage, about the part's corner.
+// Everything is in pixels of the game's 1920x1080 interface canvas; the size is a percentage, about the piece's middle.
 final class HudLayout {
-    static final int MAX_DX = 1920, MAX_DY = 1080;
-    static final int MIN_SIZE = 30, MAX_SIZE = 200;
+    static final int MAX_PIECES = 48, MAX_ANCHORS = 64;
+    static final int MIN_SIZE = 30, MAX_SIZE = 300;
+    private static final float ANCHOR_SLACK = 1.5f;
 
-    // The parts, in the order of hud_parts.h's table (the keys must match)
-    static final String[] KEYS = {"health", "gauges", "party", "monsters", "items", "quest", "map"};
-    // Where each part shows on the canvas by default (x0, y0, x1, y1), for the editor's frames, and the point it is sized
-    // about (hud_parts.h's anchors). The renderer's boxes are wider: they only have to hold each element's place.
-    static final float[][] FRAMES = {
-        {0, 0, 1250, 180}, {300, 95, 700, 175}, {20, 200, 340, 300}, {1640, 15, 1920, 160},
-        {1360, 860, 1920, 1060}, {0, 395, 500, 450}, {0, 520, 450, 1062}};
-    static final float[][] ANCHORS = {{0, 0}, {300, 95}, {0, 190}, {1920, 0}, {1920, 1080}, {0, 390}, {0, 1080}};
-
-    static final class Part {
-        final String key;
+    static final class Piece {
+        int slot = -1;  // its hud_piece number, -1 while it is only on the screen
+        float x0, y0, x1, y1;
+        final List<float[]> anchors = new ArrayList<>();
         int dx, dy, size = 100;
-
-        Part(String key) {
-            this.key = key;
-        }
 
         boolean isDefault() {
             return dx == 0 && dy == 0 && size == 100;
         }
+
+        boolean shares(Piece other) {
+            for (float[] a : anchors)
+                for (float[] b : other.anchors)
+                    if (Math.abs(a[0] - b[0]) <= ANCHOR_SLACK && Math.abs(a[1] - b[1]) <= ANCHOR_SLACK) return true;
+            return false;
+        }
+
+        // Its box with its placement: x0, y0, x1, y1
+        float[] placed() {
+            float k = size / 100f, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            return new float[] {cx + (x0 - cx) * k + dx, cy + (y0 - cy) * k + dy, cx + (x1 - cx) * k + dx, cy + (y1 - cy) * k + dy};
+        }
     }
 
     private final Ini ini;
+    private final File folder;
 
-    HudLayout(Ini ini) {
+    HudLayout(Ini ini, File folder) {
         this.ini = ini;
+        this.folder = folder;
     }
 
     boolean enabled() {
@@ -45,31 +61,110 @@ final class HudLayout {
         ini.setOn("hud_layout", on);
     }
 
-    Part part(String key) {
-        Part p = new Part(key);
-        String text = ini.get("hud_move." + key);
-        if (text == null) return p;
-        String[] v = text.split(",");
-        if (v.length != 3) return p;
-        try {
-            p.dx = clamp(Math.round(Float.parseFloat(v[0].trim())), -MAX_DX, MAX_DX);
-            p.dy = clamp(Math.round(Float.parseFloat(v[1].trim())), -MAX_DY, MAX_DY);
-            p.size = clamp(Math.round(Float.parseFloat(v[2].trim())), MIN_SIZE, MAX_SIZE);
-        } catch (NumberFormatException ignored) {
-            // (a hand-edited line that isn't numbers: the default)
-        }
-        return p;
+    void setEditing(boolean on) {
+        ini.setOn("hud_editing", on);
+        if (!on && folder != null) new File(folder, "hud_pieces.txt").delete();
     }
 
-    void save(Part p) {
-        ini.set("hud_move." + p.key, p.isDefault() ? null : p.dx + "," + p.dy + "," + p.size);
+    // The pieces on the screen now, each with its saved placement if it has one
+    List<Piece> onScreen() {
+        List<Piece> saved = saved();
+        List<Piece> out = new ArrayList<>();
+        if (folder == null) return out;
+        File list = new File(folder, "hud_pieces.txt");
+        if (!list.isFile()) return out;
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(list), StandardCharsets.UTF_8))) {
+            for (String line; (line = in.readLine()) != null; ) {
+                Piece p = parse(line.replace(' ', ',').replaceFirst(",*\\|,*", "|"), false);
+                if (p == null) continue;
+                for (Piece s : saved)
+                    if (s.shares(p)) {
+                        s.x0 = Math.min(s.x0, p.x0); s.y0 = Math.min(s.y0, p.y0);  // (what the piece shows now, too)
+                        s.x1 = Math.max(s.x1, p.x1); s.y1 = Math.max(s.y1, p.y1);
+                        p = s;
+                        break;
+                    }
+                if (!out.contains(p)) out.add(p);
+            }
+        } catch (IOException e) {
+            System.err.println("[hud] couldn't read the pieces: " + e);
+        }
+        return out;
+    }
+
+    void save(Piece p, Piece discovered) {
+        if (p.slot < 0) {
+            List<Piece> saved = saved();
+            boolean[] used = new boolean[MAX_PIECES];
+            for (Piece s : saved) used[s.slot] = true;
+            for (int i = 0; i < MAX_PIECES && p.slot < 0; i++) if (!used[i]) p.slot = i;
+            if (p.slot < 0) return;  // (all the slots used)
+        }
+        if (discovered != null && discovered != p)
+            for (float[] a : discovered.anchors) if (p.anchors.size() < MAX_ANCHORS && !has(p, a)) p.anchors.add(a);
+        if (p.isDefault()) {
+            ini.set("hud_piece." + p.slot, null);
+            p.slot = -1;
+            return;
+        }
+        StringBuilder b = new StringBuilder(String.format(Locale.ROOT, "%.1f,%.1f,%.1f,%.1f,%d,%d,%d|", p.x0, p.y0, p.x1, p.y1, p.dx, p.dy, p.size));
+        for (float[] a : p.anchors) b.append(String.format(Locale.ROOT, " %.1f:%.1f", a[0], a[1]));
+        ini.set("hud_piece." + p.slot, b.toString());
+    }
+
+    void reset(Piece p) {
+        if (p.slot >= 0) ini.set("hud_piece." + p.slot, null);
+        p.slot = -1;
+        p.dx = p.dy = 0;
+        p.size = 100;
     }
 
     void resetAll() {
-        for (String key : KEYS) ini.set("hud_move." + key, null);
+        for (int i = 0; i < MAX_PIECES; i++) if (ini.get("hud_piece." + i) != null) ini.set("hud_piece." + i, null);
     }
 
-    private static int clamp(int v, int lo, int hi) {
-        return Math.max(lo, Math.min(hi, v));
+    private List<Piece> saved() {
+        List<Piece> out = new ArrayList<>();
+        for (int i = 0; i < MAX_PIECES; i++) {
+            String text = ini.get("hud_piece." + i);
+            Piece p = text == null ? null : parse(text, true);
+            if (p == null) continue;
+            p.slot = i;
+            out.add(p);
+        }
+        return out;
+    }
+
+    private static boolean has(Piece p, float[] a) {
+        for (float[] b : p.anchors) if (Math.abs(a[0] - b[0]) <= ANCHOR_SLACK && Math.abs(a[1] - b[1]) <= ANCHOR_SLACK) return true;
+        return false;
+    }
+
+    // "x0,y0,x1,y1[,dx,dy,size]|ax:ay ax:ay"
+    private static Piece parse(String text, boolean withPlacement) {
+        int bar = text.indexOf('|');
+        if (bar < 0) return null;
+        String[] head = text.substring(0, bar).split(",");
+        if (head.length < (withPlacement ? 7 : 4)) return null;
+        try {
+            Piece p = new Piece();
+            p.x0 = Float.parseFloat(head[0]);
+            p.y0 = Float.parseFloat(head[1]);
+            p.x1 = Float.parseFloat(head[2]);
+            p.y1 = Float.parseFloat(head[3]);
+            if (withPlacement) {
+                p.dx = Math.round(Float.parseFloat(head[4]));
+                p.dy = Math.round(Float.parseFloat(head[5]));
+                p.size = Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(Float.parseFloat(head[6]))));
+            }
+            for (String a : text.substring(bar + 1).trim().split("[ ,]+")) {
+                int colon = a.indexOf(':');
+                if (colon <= 0) continue;
+                p.anchors.add(new float[] {Float.parseFloat(a.substring(0, colon)), Float.parseFloat(a.substring(colon + 1))});
+            }
+            return p.anchors.isEmpty() ? null : p;
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 }

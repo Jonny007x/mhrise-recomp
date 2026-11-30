@@ -154,6 +154,8 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     @Override
     protected void onCreate(Bundle state) {
         noteLastExit();  // (before the game starts and opens its log)
+        File editorFolder = SettingsMenu.gameFolder(this);  // (an editor left open by a crash: not editing any more)
+        if (editorFolder != null) new HudLayout(new Ini(editorFolder), editorFolder).setEditing(false);
         super.onCreate(state);
         // Expand into the cutout (Settings → Display): the game's window over the strip beside the camera too
         File cutoutFolder = SettingsMenu.gameFolder(this);
@@ -449,6 +451,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
 
     private void closeHudEditor() {
         if (hudEditor == null) return;
+        hudEditor.close();
         try {
             getWindowManager().removeView(hudEditor);
         } catch (RuntimeException ignored) {

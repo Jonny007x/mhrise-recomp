@@ -2453,16 +2453,22 @@ private:
     std::vector<std::pair<uint32_t, uint32_t>> probe_hide_;
     uint32_t probe_index_ = 0;
     uint32_t probe_tail_skip_ = 0, probe_tail_count_ = 0;
-    // The HUD layout (hud_parts.h): each part's placement from mhr.ini, and the element moved for the draw under way
-    // (put back as the draw ends, so the game's own value is what the next draw starts from)
-    hud::Placement hud_moves_[hud::kPartCount];
-    bool hud_layout_on_ = false;
+    // The HUD layout (hud_parts.h): the pieces the player moved, from mhr.ini, and the element moved for the draw
+    // under way (put back as the draw ends, so the game's own value is what the next draw starts from)
+    std::vector<hud::Piece> hud_pieces_;
+    long long hud_stamp_ = -1;
+    bool hud_layout_on_ = false, hud_editing_ = false;
+    std::vector<hud::Element> hud_drawn_;  // (while the editor is open: this frame's elements, for hud_pieces.txt)
+    hud::Box hud_run_;                     // the run the last element was in, and its piece (-1: none)
+    int hud_run_piece_ = -1;
     struct HudRestore {
         float* matrix = nullptr;
         float saved[hud::kMatrixFloats];
     } hud_restore_;
-    void move_hud_element();
+    bool vertex_bounds(const cmd::Draw& d, float lo[3], float hi[3]) const;
+    void move_hud_element(const cmd::Draw& d);
     void restore_hud_element();
+    void load_hud_layout(const nnsdk::ini::Values& values);
     void refresh_probe_hide();
     // Perfil: tiempo total en run() (incluye la espera a la GPU) y en las esperas a la GPU.
     uint64_t prof_run_us_ = 0, prof_gpu_wait_us_ = 0, prof_submits_ = 0, prof_draws_ = 0;
@@ -2589,6 +2595,7 @@ public:
     // The HUD probe's counters, read when a frame ends: draws issued this frame, last frame's total (for counting back
     // from the end), and how many were left out
     uint32_t probe_draw_ = 0, probe_total_ = 0, probe_hidden_ = 0;
+    void end_hud_frame();  // (the HUD layout, hud_parts.h)
     uint64_t frame_run_ns_ = 0;  // los envíos de este frame (para g_drop_stats al presentar)
     int64_t game_gpu_ns() const { return frame_gpu_ns_.load(std::memory_order_relaxed); }
 
@@ -7798,32 +7805,8 @@ void Executor::trace_draw(const cmd::Draw& d) {
     // Where the draw puts its vertices (the HUD probe): the bounding box of the positions, when the first attribute is
     // three floats in the first stream. The HUD's draws are flat quads in the game's 1280x720 canvas, so this says where
     // on the screen, and at which depth (the layer), each one is.
-    if (!st_.attribs.empty() && st_.attribs[0].format == 0x22 && st_.attribs[0].stream == 0 && !st_.streams.empty() &&
-        st_.streams[0].stride >= 12 && st_.vertex_buffers[0].address) {
-        const BufferRange& vb = st_.vertex_buffers[0];
-        const uint32_t stride = st_.streams[0].stride;
-        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
-        uint32_t used = 0;
-        for (int i = 0; i < d.count && i < 4096; i++) {
-            int64_t vertex = d.first + i;
-            if (d.index_type >= 0 && d.index_address) {
-                const uint32_t v = d.index_type == 0   ? reinterpret_cast<const uint8_t*>(d.index_address)[i]
-                                   : d.index_type == 1 ? reinterpret_cast<const uint16_t*>(d.index_address)[i]
-                                                       : reinterpret_cast<const uint32_t*>(d.index_address)[i];
-                if ((d.index_type == 1 && v == 0xFFFF) || (d.index_type == 2 && v == 0xFFFFFFFFu)) continue;  // (restart)
-                vertex = int64_t{v} + d.base_vertex;
-            }
-            if (vertex < 0 || (uint64_t(vertex) + 1) * stride > vb.size) continue;
-            const float* p = reinterpret_cast<const float*>(vb.address + uint64_t(vertex) * stride);
-            if (!(std::fabs(p[0]) < 1e6f && std::fabs(p[1]) < 1e6f && std::fabs(p[2]) < 1e6f)) continue;  // (not a position)
-            for (int k = 0; k < 3; k++) {
-                lo[k] = std::min(lo[k], p[k]);
-                hi[k] = std::max(hi[k], p[k]);
-            }
-            used++;
-        }
-        if (used) NVN_LOG("F   pos %u vertices: x %.1f..%.1f y %.1f..%.1f z %.3f..%.3f\n", used, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
-    }
+    if (float lo[3], hi[3]; vertex_bounds(d, lo, hi))
+        NVN_LOG("F   pos: x %.1f..%.1f y %.1f..%.1f z %.3f..%.3f\n", lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
     if (d.index_type >= 0 && d.index_address) {
         std::string vals;
         for (int i = 0; i < std::min(d.count, 8); i++) {
@@ -7837,22 +7820,93 @@ void Executor::trace_draw(const cmd::Draw& d) {
     }
 }
 
-// The HUD layout: if this draw is one of the HUD's (its vertex shader, into the 1280x720 UI target, no depth) and its
-// element sits in a part the player moved, its world matrix is moved for this draw only
-void Executor::move_hud_element() {
+// The local box of a draw's vertices (the first attribute as three floats in the first stream), false if it has none
+bool Executor::vertex_bounds(const cmd::Draw& d, float lo[3], float hi[3]) const {
+    if (st_.attribs.empty() || st_.attribs[0].format != 0x22 || st_.attribs[0].stream != 0 || st_.streams.empty() ||
+        st_.streams[0].stride < 12 || !st_.vertex_buffers[0].address)
+        return false;
+    const BufferRange& vb = st_.vertex_buffers[0];
+    const uint32_t stride = st_.streams[0].stride;
+    for (int k = 0; k < 3; k++) lo[k] = 1e30f, hi[k] = -1e30f;
+    bool any = false;
+    for (int i = 0; i < d.count && i < 4096; i++) {
+        int64_t vertex = d.first + i;
+        if (d.index_type >= 0 && d.index_address) {
+            const uint32_t v = d.index_type == 0   ? reinterpret_cast<const uint8_t*>(d.index_address)[i]
+                               : d.index_type == 1 ? reinterpret_cast<const uint16_t*>(d.index_address)[i]
+                                                   : reinterpret_cast<const uint32_t*>(d.index_address)[i];
+            if ((d.index_type == 1 && v == 0xFFFF) || (d.index_type == 2 && v == 0xFFFFFFFFu)) continue;  // (restart)
+            vertex = int64_t{v} + d.base_vertex;
+        }
+        if (vertex < 0 || (uint64_t(vertex) + 1) * stride > vb.size) continue;
+        const float* p = reinterpret_cast<const float*>(vb.address + uint64_t(vertex) * stride);
+        if (!(std::fabs(p[0]) < 1e6f && std::fabs(p[1]) < 1e6f && std::fabs(p[2]) < 1e6f)) continue;  // (not a position)
+        for (int k = 0; k < 3; k++) lo[k] = std::min(lo[k], p[k]), hi[k] = std::max(hi[k], p[k]);
+        any = true;
+    }
+    return any;
+}
+
+// mhr.ini: hud_layout = 1, hud_piece.N (hud_parts.h), hud_editing (the editor is open). Read again only when the
+// file changed, so a piece keeps knowing whether it is on the screen.
+void Executor::load_hud_layout(const nnsdk::ini::Values& values) {
+    const long long stamp = nnsdk::ini::stamp();
+    if (stamp == hud_stamp_) return;
+    hud_stamp_ = stamp;
+    hud_layout_on_ = nnsdk::ini::on(values, "hud_layout", false);
+    hud_editing_ = nnsdk::ini::on(values, "hud_editing", false);
+    std::vector<hud::Piece> pieces;
+    for (int i = 0; i < hud::kMaxPieces; i++) {
+        const auto it = values.find("hud_piece." + std::to_string(i));
+        hud::Piece p;
+        if (it != values.end() && hud::parse_piece(it->second, &p)) pieces.push_back(std::move(p));
+    }
+    for (hud::Piece& p : pieces)  // (still on the screen if it was)
+        for (const hud::Piece& old : hud_pieces_)
+            if (!old.anchors.empty() && p.owns_anchor(old.anchors[0])) p.on_screen = old.on_screen;
+    std::sort(pieces.begin(), pieces.end(), [](const hud::Piece& a, const hud::Piece& b) { return a.box.area() < b.box.area(); });
+    hud_pieces_ = std::move(pieces);
+}
+
+// A draw of the game's 2D interface (its vertex shader, into the 1280x720 UI target, no depth): which piece its
+// element is in, and, if the player moved that piece, its world matrix moved for this draw only
+void Executor::move_hud_element(const cmd::Draw& d) {
     hud_restore_.matrix = nullptr;
-    if (!hud_layout_on_) return;
+    if (!hud_layout_on_ && !hud_editing_) return;
     const ProgramStage* vs = st_.stages[static_cast<int>(Stage::Vertex)];
-    if (!vs || vs->print != hud::kHudVertexPrint || st_.rt.depth || st_.rt.count < 1 || !st_.rt.colors[0]) return;
+    if (!vs || vs->print != hud::kUiVertexPrint || st_.rt.depth || st_.rt.count < 1 || !st_.rt.colors[0]) return;
     if (st_.rt.colors[0]->desc.width != 1280 || st_.rt.colors[0]->desc.height != 720) return;
     const BufferRange& u = st_.bindings[static_cast<int>(Stage::Vertex)].uniforms[0];
     if (!u.address || u.size < (hud::kMatrixFloat + hud::kMatrixFloats) * sizeof(float)) return;
     float* m = reinterpret_cast<float*>(u.address) + hud::kMatrixFloat;
-    const int part = hud::part_at(m[12], m[13]);
-    if (part < 0 || !hud_moves_[part].moved()) return;
+    hud::Element element{{m[12], m[13]}, {}};
+    float lo[3], hi[3];
+    element.box = vertex_bounds(d, lo, hi) ? hud::element_box(m, lo[0], lo[1], hi[0], hi[1]) : hud::element_box(m, 0, 0, 0, 0);
+    if (hud_editing_ && hud_drawn_.size() < 2048) hud_drawn_.push_back(element);
+
+    // Its piece: the one with an anchor at its place, else the run it continues, else the smallest box on the screen
+    // that holds it (a monster's icon moving over the minimap)
+    int piece = -1;
+    for (size_t i = 0; i < hud_pieces_.size(); i++)
+        if (hud_pieces_[i].owns_anchor(element.place)) {
+            hud_pieces_[i].seen = true;
+            if (piece < 0) piece = static_cast<int>(i);
+        }
+    const bool same_run = !hud_run_.empty() && hud_run_.near(element.box, hud::kTouch);
+    if (piece < 0 && same_run) piece = hud_run_piece_;
+    if (piece < 0)
+        for (size_t i = 0; i < hud_pieces_.size(); i++)
+            if (hud_pieces_[i].on_screen && hud_pieces_[i].box.holds(element.place.x, element.place.y, hud::kBoxSlack)) {
+                piece = static_cast<int>(i);
+                break;
+            }
+    if (same_run) hud_run_.add(element.box);
+    else hud_run_ = element.box;
+    hud_run_piece_ = piece;
+    if (piece < 0 || !hud_layout_on_ || (!hud_pieces_[piece].on_screen && !hud_pieces_[piece].seen)) return;
     memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
     hud_restore_.matrix = m;
-    hud::place(m, hud::kParts[part], hud_moves_[part]);
+    hud::place(m, hud_pieces_[piece]);
     copied_.invalidate(u.address, u.size);
 }
 
@@ -7862,6 +7916,23 @@ void Executor::restore_hud_element() {
     const BufferRange& u = st_.bindings[static_cast<int>(Stage::Vertex)].uniforms[0];
     copied_.invalidate(u.address, u.size);
     hud_restore_.matrix = nullptr;
+}
+
+// As a frame ends: which pieces were on the screen, and (while the editor is open) the frame's pieces for it
+void Executor::end_hud_frame() {
+    for (hud::Piece& p : hud_pieces_) p.on_screen = p.seen, p.seen = false;
+    hud_run_ = hud::Box();
+    hud_run_piece_ = -1;
+    if (hud_editing_ && frame_ % 20 == 0 && !hud_drawn_.empty()) {
+        const std::string path = nnsdk::ini::data_dir() + "/hud_pieces.txt";
+        const std::string text = hud::describe(hud::group(hud_drawn_));
+        if (FILE* f = fopen((path + ".tmp").c_str(), "w")) {
+            fwrite(text.data(), 1, text.size(), f);
+            fclose(f);
+            rename((path + ".tmp").c_str(), path.c_str());
+        }
+    }
+    hud_drawn_.clear();
 }
 
 // mhr.ini hud_probe_hide: draw numbers or ranges ("12-20,33") to leave out, live (read every 30 frames)
@@ -7875,18 +7946,7 @@ void Executor::refresh_probe_hide() {
         NVN_LOG("HUD probe: hiding %u draws, %u back from the last (the last frame had %u draws)\n", count, skip, probe_total_);
     probe_tail_skip_ = skip;
     probe_tail_count_ = count;
-    hud_layout_on_ = nnsdk::ini::on(values, "hud_layout", false);
-    for (int i = 0; i < hud::kPartCount; i++) {
-        hud::Placement p;
-        const auto part = values.find(std::string("hud_move.") + hud::kParts[i].key);  // "dx,dy,size %"
-        float dx = 0, dy = 0, size = 100;
-        if (part != values.end() && sscanf(part->second.c_str(), "%f,%f,%f", &dx, &dy, &size) == 3) {
-            p.dx = std::clamp(dx, -1920.0f, 1920.0f);
-            p.dy = std::clamp(dy, -1080.0f, 1080.0f);
-            p.scale = std::clamp(size, 30.0f, 200.0f) / 100.0f;
-        }
-        hud_moves_[i] = p;
-    }
+    load_hud_layout(values);
     const auto it = values.find("hud_probe_hide");
     if (it == values.end()) return;
     const char* text = it->second.c_str();
@@ -7974,7 +8034,7 @@ static bool absurd_draw(uint32_t count, uint32_t instances) {
 }
 
 void Executor::draw(const cmd::Draw& in) {
-    move_hud_element();
+    move_hud_element(in);
     draw_unmoved(in);
     restore_hud_element();
 }
@@ -12683,6 +12743,7 @@ void next_frame() {
         NVN_LOG("HUD probe: hid %u of %u draws this frame\n", g_executor.probe_hidden_, g_executor.probe_draw_);
     g_executor.probe_hidden_ = 0;
     g_executor.probe_total_ = g_executor.probe_draw_;
+    g_executor.end_hud_frame();
     g_executor.probe_draw_ = 0;
     g_executor.frame_++;
     g_executor.profile_frame();

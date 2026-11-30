@@ -16,5 +16,5 @@ bar, the item bar, the minimap. The probe finds that out.
 4. **Send** `log.txt` with the trace in it and the list of what you found.
 
 What the traces showed: the HUD's vertices are local to each element, and the element's place is the world matrix in the
-vertex shader's first constant buffer (floats 32..47, the place at 44..45, in a 1920x1080 canvas). `hud_parts.h` sorts
-elements into parts by that place and moves the matrix for the draw; a new part is a new box there.
+vertex shader's first constant buffer (floats 32..47, the place at 44..45, in a 1920x1080 canvas). `hud_parts.h` groups
+the elements into pieces by draw order (the game draws each GUI element in one run) and moves the matrix for the draw.

@@ -157,7 +157,6 @@ final class SettingsMenu {
             b.setBackground(plate(on ? 0xFF3E2616 : ROW, on ? 2 : 1, 2));
             b.setOnClickListener(v -> {
                 section = k;
-                hudPage = false;
                 build();
                 scroll.scrollTo(0, 0);
             });
@@ -200,55 +199,22 @@ final class SettingsMenu {
     }
 
     private HudLayout hudLayout;
-    private boolean hudPage;  // showing the HUD layout's element list in place of the Display section
-
-    // Settings → Display → HUD layout: each part of the game's HUD with an offset and a size
-    private void buildHudLayout() {
-        if (hudLayout == null) hudLayout = new HudLayout(ini);
-        action(tr("‹ Back", "‹ 返回"), tr("Back to the display settings.", "返回显示设置。"), () -> {
-            hudPage = false;
-            build();
-        });
-        note(tr("Offsets are in pixels of the 1920 x 1080 HUD: positive moves right / down. Changes show within a second, "
-                + "in a hunt.", "偏移量以 1920 x 1080 的 HUD 像素为单位：正值向右 / 向下。修改在一秒内生效（狩猎中）。"));
-        String[][] names = {
-            {"Health and stamina", "体力与耐力"}, {"Wirebug and ammo", "翔虫与弹药"}, {"Buddies", "随从"},
-            {"Monster icons", "怪物图标"}, {"Item bar", "道具栏"}, {"Quest target", "任务目标"}, {"Minimap", "小地图"}};
-        for (int i = 0; i < HudLayout.KEYS.length; i++) {
-            final HudLayout.Part p = hudLayout.part(HudLayout.KEYS[i]);
-            header(tr(names[i][0], names[i][1]));
-            number(tr("Horizontal", "水平"), tr("Move this part left or right.", "左右移动此部分。"), -HudLayout.MAX_DX, HudLayout.MAX_DX, 10, " px",
-                    () -> p.dx, v -> { p.dx = v; hudLayout.save(p); });
-            number(tr("Vertical", "垂直"), tr("Move this part up or down.", "上下移动此部分。"), -HudLayout.MAX_DY, HudLayout.MAX_DY, 10, " px",
-                    () -> p.dy, v -> { p.dy = v; hudLayout.save(p); });
-            number(tr("Size", "大小"), tr("Scale this part toward its corner of the screen.", "朝屏幕角落缩放此部分。"), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE, 5, " %",
-                    () -> p.size, v -> { p.size = v; hudLayout.save(p); });
-        }
-        action(tr("Reset all", "全部重置"), tr("Every part back to where the game puts it.", "所有部分恢复为游戏默认位置。"), () -> {
-            hudLayout.resetAll();
-            build();
-        });
-    }
 
     private void buildDisplay() {
-        if (hudPage) {
-            buildHudLayout();
-            return;
-        }
-        if (hudLayout == null) hudLayout = new HudLayout(ini);
+        if (hudLayout == null) hudLayout = new HudLayout(ini, folder);
         header(tr("HUD layout", "HUD 布局"));
-        toggle(tr("Move HUD parts", "自定义 HUD 位置"), tr("Lets you move and resize the parts of the game's HUD: health, the item bar, the "
-                + "minimap and the rest.", "允许移动并缩放游戏 HUD 的各部分：体力、道具栏、小地图等。"),
+        toggle(tr("Move HUD and windows", "自定义 HUD 与窗口位置"), tr("Lets you move and resize pieces of the game's interface: health, the item bar, the "
+                + "minimap, a menu's window. Each screen keeps its own layout: a hunt, the village, each menu.",
+                "允许移动并缩放游戏界面的各部分：体力、道具栏、小地图、菜单窗口等。狩猎、村庄与各菜单各自保存布局。"),
                 () -> hudLayout.enabled() ? 1 : 0, v -> hudLayout.setEnabled(v == 1));
-        action(tr("Drag to edit", "拖动编辑"), tr("A frame over each part of the HUD: drag it with one finger, size it with two or with − and +. "
-                + "Best in a hunt, where the HUD shows.", "HUD 每个部分上显示一个框：单指拖动，双指或 − / + 缩放。最好在狩猎中使用，此时 HUD 可见。"), () -> {
+        action(tr("Drag to edit", "拖动编辑"), tr("A dashed frame over each piece on the screen: drag it with one finger, size it with two or with − and +. "
+                + "Open it on the screen you want to change.", "屏幕上每个部分显示一个虚线框：单指拖动，双指或 − / + 缩放。请在要修改的画面中打开。"), () -> {
             dialog.dismiss();
             activity.editHud();
         });
-        action(tr("Edit by numbers ›", "按数值编辑 ›"), tr("Position and size of each part, as numbers.", "以数值设置每个部分的位置与大小。"), () -> {
-            hudPage = true;
+        action(tr("Reset the layout", "重置布局"), tr("Every piece back to where the game puts it, on every screen.", "所有画面的所有部分恢复为游戏默认位置。"), () -> {
+            hudLayout.resetAll();
             build();
-            scroll.scrollTo(0, 0);
         });
         header(tr("Menu", "菜单"));
         String language = tr("Menu language", "菜单语言");

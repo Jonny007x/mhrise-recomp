@@ -1,61 +1,159 @@
 #pragma once
-// The parts of the game's HUD the player moves and sizes (Settings -> Display -> HUD layout), at draw level.
+// The HUD layout (Settings → Display → HUD layout): the player drags and sizes any piece of the game's 2D interface,
+// at draw level, the way the MHGU port moves its HUD.
 //
-// The HUD is drawn as 2D quads into the 1280x720 UI target by one vertex shader (print kHudVertexPrint). Its vertices
-// are local to each element; where the element goes is the world matrix in the first 192 bytes of the shader's first
-// constant buffer, written before each draw with UpdateUniformBuffer: floats 32..34 and 36..38 its x and y axes,
-// 44..45 its place, in a 1920x1080 canvas. A part is the elements whose place falls in its box: each draw is told
-// apart by where the game puts it, so the layout works whatever the element is (text, icon, bar).
+// The game's interface is drawn as 2D quads into the 1280x720 UI target by one vertex shader (kUiVertexPrint). The
+// vertices are local to each element; where the element goes is the world matrix in the shader's first constant
+// buffer, written before each draw with UpdateUniformBuffer: floats 32..34 and 36..38 its x and y axes, 44..45 its
+// place, in a 1920x1080 canvas.
 //
-// Boxes measured from a trace in a hunt (docs/hud-probe.md), in the canvas' pixels: x0, y0, x1, y1, then the point the
-// part is sized about (its corner of the screen, so a smaller part stays in its corner).
+// A piece is what the editor shows a frame for: a run of elements drawn one after another whose boxes touch. The game
+// draws each of its GUI elements (the health bars, the buddies, the item bar, a menu's window) in one run, so the runs
+// split the screen the way the game does; a run that sits inside another one's box (a monster's icon on the minimap)
+// goes with that one. A piece the player moved is saved with its box and the places of its elements (its anchors), and an element is moved when its
+// place is in the box while the piece is on the screen, that is, while one of its anchors was drawn in the last
+// frame. That is what keeps a layout situational: the village's Outpost Progress sits where a hunt's monster icons
+// do, but at other places, so moving the icons leaves it alone; a menu's window is only moved while that menu shows.
 
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cstdint>
-#include <initializer_list>
+#include <string>
+#include <vector>
 
 namespace nvn::hud {
 
-constexpr uint64_t kHudVertexPrint = 0xd64b6df7a07194d4ull;
+constexpr uint64_t kUiVertexPrint = 0xd64b6df7a07194d4ull;
 constexpr int kMatrixFloat = 32;  // the world matrix's first float in the buffer
 constexpr int kMatrixFloats = 16;
+constexpr int kMaxPieces = 48;
+constexpr int kMaxAnchors = 64;
+constexpr float kAnchorSlack = 1.5f;  // canvas pixels: the same place, give or take rounding
+constexpr float kBoxSlack = 12.0f;    // an element just outside the saved box (a bar that grew) still goes with it
+constexpr float kTouch = 24.0f;       // a draw this close to the run before it is the same element
 
-struct Part {
-    const char* key;  // mhr.ini hud_move.<key>
-    float x0, y0, x1, y1;
-    float anchor_x, anchor_y;
-};
-
-// Checked in order: the first box that holds the element's place wins
-constexpr Part kParts[] = {
-    {"quest", -20, 390, 520, 450, 0, 390},      // the target and its count
-    {"map", -120, 450, 360, 1080, 0, 1080},     // the minimap and its icons
-    {"party", 0, 190, 360, 310, 0, 190},        // the Palico's and Palamute's plates
-    {"health", 0, 0, 300, 185, 0, 0},           // name, health, stamina, sharpness, weapon icon
-    {"gauges", 300, 95, 820, 185, 300, 95},     // the Wirebug gauge, ammo or coatings
-    {"monsters", 1560, 0, 1920, 170, 1920, 0},  // the monster icons, top right
-    {"items", 1380, 850, 1920, 1080, 1920, 1080},  // the item bar
-};
-constexpr int kPartCount = sizeof kParts / sizeof kParts[0];
-
-struct Placement {
-    float dx = 0, dy = 0, scale = 1;
-    bool moved() const { return dx != 0 || dy != 0 || scale != 1; }
-};
-
-// The part an element at (x, y) belongs to, or -1
-inline int part_at(float x, float y) {
-    for (int i = 0; i < kPartCount; i++) {
-        const Part& p = kParts[i];
-        if (x >= p.x0 && x < p.x1 && y >= p.y0 && y < p.y1) return i;
+struct Box {
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+    bool empty() const { return x0 > x1; }
+    void add(float x, float y) {
+        x0 = std::min(x0, x), y0 = std::min(y0, y), x1 = std::max(x1, x), y1 = std::max(y1, y);
     }
-    return -1;
+    void add(const Box& b) {
+        if (!b.empty()) add(b.x0, b.y0), add(b.x1, b.y1);
+    }
+    bool holds(float x, float y, float slack) const {
+        return x >= x0 - slack && x <= x1 + slack && y >= y0 - slack && y <= y1 + slack;
+    }
+    bool near(const Box& b, float gap) const {
+        return b.x0 <= x1 + gap && x0 <= b.x1 + gap && b.y0 <= y1 + gap && y0 <= b.y1 + gap;
+    }
+    float area() const { return empty() ? 0 : (x1 - x0) * (y1 - y0); }
+};
+
+struct Place {
+    float x, y;
+};
+
+// One element as drawn: its place and its box on the canvas
+struct Element {
+    Place place;
+    Box box;
+};
+
+// The element's box: its vertices' local box through the matrix (m: 16 floats, column-major)
+inline Box element_box(const float* m, float lx0, float ly0, float lx1, float ly1) {
+    Box b;
+    const float xs[2] = {lx0, lx1}, ys[2] = {ly0, ly1};
+    for (float x : xs)
+        for (float y : ys) b.add(m[0] * x + m[4] * y + m[12], m[1] * x + m[5] * y + m[13]);
+    b.add(m[12], m[13]);
+    return b;
 }
 
-// Moves one element's world matrix (16 floats) by the part's placement: sized about the part's anchor, then offset
-inline void place(float* m, const Part& part, const Placement& p) {
+struct Piece {
+    Box box;  // where it is by default
+    std::vector<Place> anchors;
+    float dx = 0, dy = 0, scale = 1;
+    bool on_screen = false, seen = false;  // (its anchors drawn in the last frame / this one so far)
+
+    bool owns_anchor(Place p) const {
+        for (const Place& a : anchors)
+            if (std::fabs(a.x - p.x) <= kAnchorSlack && std::fabs(a.y - p.y) <= kAnchorSlack) return true;
+        return false;
+    }
+};
+
+// Sized about the piece's middle, then offset (m: the element's matrix)
+inline void place(float* m, const Piece& p) {
+    const float cx = (p.box.x0 + p.box.x1) / 2, cy = (p.box.y0 + p.box.y1) / 2;
     for (int k : {0, 1, 2, 4, 5, 6}) m[k] *= p.scale;
-    m[12] = part.anchor_x + (m[12] - part.anchor_x) * p.scale + p.dx;
-    m[13] = part.anchor_y + (m[13] - part.anchor_y) * p.scale + p.dy;
+    m[12] = cx + (m[12] - cx) * p.scale + p.dx;
+    m[13] = cy + (m[13] - cy) * p.scale + p.dy;
+}
+
+inline bool on_canvas(const Box& b) { return !b.empty() && b.x1 >= 0 && b.x0 <= 1920 && b.y1 >= 0 && b.y0 <= 1080; }
+
+inline bool inside(const Box& small, const Box& big) {
+    return small.x0 >= big.x0 && small.x1 <= big.x1 && small.y0 >= big.y0 && small.y1 <= big.y1;
+}
+
+// The frame's elements, in the order they were drawn, grouped into pieces (see above)
+inline std::vector<Piece> group(const std::vector<Element>& elements) {
+    std::vector<Piece> runs;
+    for (const Element& e : elements) {
+        if (!on_canvas(e.box)) continue;  // (hidden off the screen)
+        if (runs.empty() || !runs.back().box.near(e.box, kTouch)) runs.emplace_back();
+        Piece& p = runs.back();
+        p.box.add(e.box);
+        if (static_cast<int>(p.anchors.size()) < kMaxAnchors && !p.owns_anchor(e.place)) p.anchors.push_back(e.place);
+    }
+    std::vector<Piece> pieces;
+    for (size_t i = 0; i < runs.size(); i++) {
+        int host = -1;
+        for (size_t j = 0; j < runs.size(); j++)
+            if (j != i && runs[j].box.area() > runs[i].box.area() && inside(runs[i].box, runs[j].box) &&
+                (host < 0 || runs[j].box.area() < runs[host].box.area()))
+                host = static_cast<int>(j);
+        if (host < 0) pieces.push_back(runs[i]);
+    }
+    return pieces;  // (the runs inside another keep no frame: they move with it, by its box)
+}
+
+// mhr.ini hud_piece.N = "x0,y0,x1,y1,dx,dy,size|ax:ay ax:ay ..." (size in percent)
+inline bool parse_piece(const std::string& text, Piece* out) {
+    Piece p;
+    float size = 100;
+    if (sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f", &p.box.x0, &p.box.y0, &p.box.x1, &p.box.y1, &p.dx, &p.dy, &size) != 7)
+        return false;
+    p.scale = std::clamp(size, 30.0f, 300.0f) / 100.0f;
+    p.dx = std::clamp(p.dx, -1920.0f, 1920.0f);
+    p.dy = std::clamp(p.dy, -1080.0f, 1080.0f);
+    const size_t bar = text.find('|');
+    if (bar == std::string::npos) return false;
+    const char* s = text.c_str() + bar + 1;
+    Place a;
+    int used = 0;
+    while (static_cast<int>(p.anchors.size()) < kMaxAnchors && sscanf(s, " %f:%f%n", &a.x, &a.y, &used) == 2) {
+        p.anchors.push_back(a);
+        s += used;
+    }
+    if (p.anchors.empty() || p.box.empty()) return false;
+    *out = std::move(p);
+    return true;
+}
+
+// The pieces for the editor (hud_pieces.txt): "x0 y0 x1 y1|ax:ay ax:ay ..." per line
+inline std::string describe(const std::vector<Piece>& pieces) {
+    std::string out;
+    char b[64];
+    for (const Piece& p : pieces) {
+        snprintf(b, sizeof b, "%.1f %.1f %.1f %.1f|", p.box.x0, p.box.y0, p.box.x1, p.box.y1);
+        out += b;
+        for (const Place& a : p.anchors) snprintf(b, sizeof b, " %.1f:%.1f", a.x, a.y), out += b;
+        out += '\n';
+    }
+    return out;
 }
 
 }  // namespace nvn::hud
