@@ -2445,6 +2445,12 @@ private:
     // Frame trazado: el que sigue a la aparición de <datos>/trazar (se borra al verlo); ninguno si no.
     uint64_t trace_frame_ = UINT64_MAX;
     int traced_draws_ = 0;
+    // The HUD probe (mhr.ini hud_probe_hide = "12-20,33"): the draws of each frame are numbered in the order they are
+    // issued, the trace (<data>/trazar) prints each one's number, and the draws listed here are not drawn. Hiding a
+    // range and looking at the screen says which element those draws are; see docs/hud-probe.md.
+    std::vector<std::pair<uint32_t, uint32_t>> probe_hide_;
+    uint32_t probe_draw_ = 0, probe_index_ = 0;
+    void refresh_probe_hide();
     // Perfil: tiempo total en run() (incluye la espera a la GPU) y en las esperas a la GPU.
     uint64_t prof_run_us_ = 0, prof_gpu_wait_us_ = 0, prof_submits_ = 0, prof_draws_ = 0;
     // Los tramos de cada draw (~12 relojes por draw) solo se miden en uno de cada kProfileEvery frames; el log
@@ -6928,9 +6934,10 @@ struct GuardNote {
     char text[kGuardNote - 8];
 };
 // The list's first line. Bumped when a translator change can fix what crashed (2: the point size on ARM's driver; 3:
-// tessellation in its domain), so an older list is dropped and those pipelines are tried again, with the crash the
+// tessellation in its domain; 4: a run swiped away or killed for memory mid-build was counted as a driver crash, and
+// its pipelines left out for good: black textures), so an older list is dropped and those pipelines are tried again, with the crash the
 // last run left marked (it was the older translation too).
-constexpr const char* kSkipHeader = "pipeline_skip 3";
+constexpr const char* kSkipHeader = "pipeline_skip 4";
 struct Guard {
     std::atomic<uint64_t>* slots = nullptr;  // in the mapped file: the pipeline of each build in progress
     char* notes = nullptr;
@@ -6987,9 +6994,15 @@ Guard* guard() {
             if (m != MAP_FAILED) {
                 g->slots = static_cast<std::atomic<uint64_t>*>(m);
                 g->notes = static_cast<char*>(m) + kGuardSlots * sizeof(uint64_t);
+                // The run ended some other way than a crash (the player swiped it away from recent apps, the low memory killer
+                // took it, ...): whatever it was building then wasn't the driver dying
+                const bool benign = getenv("NIER_EXIT_BENIGN") != nullptr;
                 if (FILE* f = fopen(list.c_str(), "a")) {
                     for (int i = 0; i < kGuardSlots; i++)
-                        if (uint64_t id = g->slots[i].exchange(0); id && !older) {
+                        if (uint64_t id = g->slots[i].exchange(0); id && benign) {
+                            NVN_LOG("pipelines: the last run was cut short while building pipeline %016llx (not a crash): not skipped\n",
+                                    static_cast<unsigned long long>(id));
+                        } else if (id && !older) {
                             auto* note = reinterpret_cast<GuardNote*>(g->notes + i * kGuardNote);
                             note->text[sizeof note->text - 1] = 0;
                             fprintf(f, "%016llx\n", static_cast<unsigned long long>(id));
@@ -7722,8 +7735,8 @@ void Executor::trace_draw(const cmd::Draw& d) {
         rts += " capa " + std::to_string(st_.rt.depth_view.base_layer);
     const auto& v = st_.viewport;
     const auto& ds = st_.depth_stencil;
-    NVN_LOG("F draw prim %d n %d inst %d idx %d | rt[%d]%s depth %p | vp %.0f,%.0f %.0fx%.0f z %.2f-%.2f | sc %s %d,%d %ux%u\n",
-            d.primitive, d.count, d.instances, d.index_type, st_.rt.count, rts.c_str(), static_cast<void*>(st_.rt.depth),
+    NVN_LOG("F draw #%u prim %d n %d inst %d idx %d | rt[%d]%s depth %p | vp %.0f,%.0f %.0fx%.0f z %.2f-%.2f | sc %s %d,%d %ux%u\n",
+            probe_index_, d.primitive, d.count, d.instances, d.index_type, st_.rt.count, rts.c_str(), static_cast<void*>(st_.rt.depth),
             v.x, v.y, v.width, v.height, v.minDepth, v.maxDepth, st_.scissor_set ? "on" : "off", st_.scissor.offset.x,
             st_.scissor.offset.y, st_.scissor.extent.width, st_.scissor.extent.height);
     NVN_LOG("F   masks 0x%08x blend_en 0x%x b0 %d/%d/%d/%d eq %d | depth t%d w%d f%d sten %d | cull %d front %d mode %d | attribs %zu streams %zu | reinicio %d 0x%x | ms %d a2c %d atest %d\n",
@@ -7776,6 +7789,28 @@ void Executor::trace_draw(const cmd::Draw& d) {
         }
         NVN_LOG("F   índices (%#llx):%s first %d base_vertex %d\n", static_cast<unsigned long long>(d.index_address),
                 vals.c_str(), d.first, d.base_vertex);
+    }
+}
+
+// mhr.ini hud_probe_hide: draw numbers or ranges ("12-20,33") to leave out, live (read every 30 frames)
+void Executor::refresh_probe_hide() {
+    probe_hide_.clear();
+    const auto values = nnsdk::ini::read();
+    const auto it = values.find("hud_probe_hide");
+    if (it == values.end()) return;
+    const char* text = it->second.c_str();
+    while (*text) {
+        char* end = nullptr;
+        const unsigned long first = strtoul(text, &end, 10);
+        if (end == text) break;
+        unsigned long last = first;
+        if (*end == '-') {
+            text = end + 1;
+            last = strtoul(text, &end, 10);
+        }
+        probe_hide_.emplace_back(static_cast<uint32_t>(first), static_cast<uint32_t>(last));
+        text = end;
+        while (*text == ',' || *text == ' ') ++text;
     }
 }
 
@@ -8092,6 +8127,7 @@ void Executor::draw(const cmd::Draw& in) {
         crumb_stage(st_.stages[static_cast<int>(Stage::Vertex)]);
         crumb_stage(st_.stages[static_cast<int>(Stage::Fragment)]);
     }
+    probe_index_ = probe_draw_++;
     if (draws_ <= kLoggedDraws) log_draw(d);
     // DEPURACIÓN: los draws con argumentos de la GPU (balas, partículas) se trazan siempre, con sus shaders.
     const bool gpu_counted = gpu_args != VK_NULL_HANDLE;
@@ -8323,6 +8359,9 @@ void Executor::draw(const cmd::Draw& in) {
     VkPipeline p = pipeline(d, rp_, l, rp_color_count_, rp_samples_);
     st_.color.blend_enable = saved_blend;
     st_.depth_stencil = saved_depth;
+    for (const auto& range : probe_hide_) {
+        if (probe_index_ >= range.first && probe_index_ <= range.second) return;  // (the HUD probe: not drawn)
+    }
     if (!p) {
         skip_draw(7);  // (pipeline)
         return;
@@ -12221,6 +12260,7 @@ void Executor::dump_frame(Texture* presented) {
         NVN_LOG("traza del frame %llu (pedida por el detector)\n", static_cast<unsigned long long>(trace_frame_));
     }
     if (frame_ % 30 == 0) {  // ¿piden una traza?
+        refresh_probe_hide();
         const char* data = getenv("NIER_DATA");
         std::string flag = std::string(data ? data : "/sdcard/NieR") + "/trazar";
         const bool lequal = access((std::string(data ? data : "/sdcard/NieR") + "/profundidad_lequal").c_str(), F_OK) == 0;
@@ -12529,6 +12569,7 @@ void next_frame() {
     note_max(g_drop_stats.run_max_ns, g_executor.frame_run_ns_);
     g_last_frame_run_ns.store(g_executor.frame_run_ns_, std::memory_order_relaxed);
     g_executor.frame_run_ns_ = 0;
+    g_executor.probe_draw_ = 0;
     g_executor.frame_++;
     g_executor.profile_frame();
 }

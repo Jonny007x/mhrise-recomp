@@ -164,7 +164,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         }
         controls = new Controls(this);
         vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-        rumbler = new Rumble();
+        rumbler = new Rumble(this);
         applyPad();
         pad = new TouchPad(this, controls, this);
         pad.setGameFps(gameFps());
@@ -470,14 +470,14 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     void rumble(float low, float high) {
         Rumble r = rumbler;
         Controls c = controls;
-        if (r != null && c != null) r.set(low, high, c.rumble);
+        if (r != null && c != null) r.set(low, high, c.rumble, c.rumblePhone);
     }
 
     // Settings' Test button: a short pulse at the chosen strength. False: no controller with a motor is connected.
     boolean rumbleTest() {
         Rumble r = rumbler;
-        if (r == null || !r.available()) return false;
-        r.test(controls.rumble);
+        if (r == null || !r.available(controls.rumblePhone)) return false;
+        r.test(controls.rumble, controls.rumblePhone);
         return true;
     }
 

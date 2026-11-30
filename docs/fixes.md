@@ -49,6 +49,13 @@ after dynamic shadows, subgroups, GPU occlusion culling and the read-back buffer
 GEQUAL instead of EQUAL. Cut-out meshes rely on EQUAL to skip the pixels their pre-pass discarded. Replaced by
 `fast_depth`, which only changes meshes drawn in the pre-pass without a pixel shader.
 
+**Some textures and objects black, and only deleting the data folder's files fixed it** (every GPU, worst on a slow first start).
+The pipeline guard marks each pipeline while the driver builds it, and a mark still there at the next start was taken for
+the driver dying, so that pipeline (and every one with its vertex shader and formats) went to `pipeline_skip.txt` and its
+draws were left out for good. A run swiped away from recent apps or killed by the low memory killer in the middle of a
+long first-start warm-up left marks too. Now only a run Android says ended in a native crash (or gives no reason) counts;
+the skip list's version went up, so lists with such false entries are dropped once.
+
 **Things drawn black, and the hunter black on character select** (Qualcomm's driver 512.863, Adreno 730/725).
 That driver rejects pipelines: those that index texture arrays (bindless arrays are off by default there), and those
 containing Eden's unused variable-pointer helper (uncalled functions are now removed). See

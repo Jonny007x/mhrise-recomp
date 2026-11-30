@@ -1,5 +1,6 @@
 #include "nnsdk/nvn/vk.h"
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdlib>
@@ -109,6 +110,17 @@ void probe_limits(VkContext& c) {
 // TU_DEBUG=sysmem,nolrz,noubwc and FD_DEV_FEATURES=… for Turnip (still being brought up on the Adreno 8xx),
 // PAN_DEBUG / PANVK_DEBUG for PanVK. The settings menu writes it (Debug → Driver environment). Read at start-up.
 void driver_environment() {
+    // Mesa's drivers (PanVK, Turnip) keep compiled shaders on disk, in $HOME/.cache or $XDG_CACHE_HOME, and an Android app has
+    // neither: PanVK logs "Failed to create /data/.cache for shader cache ... disabling" and compiles everything again on
+    // every start (a 119 s warm-up on a Mali-G57). The app's own files folder is writable; a MESA_SHADER_CACHE_DIR of the
+    // user's own (env.MESA_SHADER_CACHE_DIR in mhr.ini, below) wins.
+    if (const char* home = getenv("NIER_INTERNO"); home && *home && !getenv("MESA_SHADER_CACHE_DIR")) {
+        const std::string dir = std::string(home) + "/mesa_cache";
+        mkdir(dir.c_str(), 0700);
+        setenv("MESA_SHADER_CACHE_DIR", dir.c_str(), 0);
+        setenv("MESA_GLSL_CACHE_DIR", dir.c_str(), 0);  // (older Mesa's name for it)
+        NVN_LOG("driver environment: MESA_SHADER_CACHE_DIR=%s\n", dir.c_str());
+    }
     // "env.NAME = value" lines of mhr.ini (Debug → Driver environment), set before the driver loads.
     for (const auto& [key, value] : nnsdk::ini::read()) {
         if (key.compare(0, 4, "env.") != 0 || key.size() == 4) continue;

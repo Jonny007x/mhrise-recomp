@@ -157,6 +157,7 @@ final class SettingsMenu {
             b.setBackground(plate(on ? 0xFF3E2616 : ROW, on ? 2 : 1, 2));
             b.setOnClickListener(v -> {
                 section = k;
+                hudPage = false;
                 build();
                 scroll.scrollTo(0, 0);
             });
@@ -182,7 +183,80 @@ final class SettingsMenu {
         }
     }
 
+    // mhr.ini hud_probe_hide = "first-last" (see docs/hud-probe.md)
+    private int probeFrom() {
+        String v = ini.get("hud_probe_hide");
+        if (v == null) return 0;
+        try {
+            return Integer.parseInt(v.split("-")[0].trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private int probeCount() {
+        String v = ini.get("hud_probe_hide");
+        if (v == null) return 0;
+        try {
+            String[] p = v.split("-");
+            return p.length < 2 ? 1 : Integer.parseInt(p[1].trim()) - Integer.parseInt(p[0].trim()) + 1;
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    private void setProbe(int from, int count) {
+        ini.set("hud_probe_hide", count <= 0 ? null : from + "-" + (from + count - 1));
+    }
+
+    private HudLayout hudLayout;
+    private boolean hudPage;  // showing the HUD layout's element list in place of the Display section
+
+    // Settings → Display → HUD layout: the elements the script found, each with an offset and a size
+    private void buildHudLayout() {
+        if (hudLayout == null) hudLayout = new HudLayout(ini, folder);
+        action(tr("‹ Back", "‹ 返回"), tr("Back to the display settings.", "返回显示设置。"), () -> {
+            hudPage = false;
+            build();
+        });
+        note(tr("Offsets are in pixels of the 1920 x 1080 layout: positive moves right / down. Changes show within a second. "
+                + "Scenes the game hasn't shown yet aren't listed: open the quest or village first, then come back.",
+                "偏移量以 1920 x 1080 布局的像素为单位：正值向右 / 向下。修改在一秒内生效。游戏尚未显示过的界面不会列出：请先进入任务或村庄再回来。"));
+        List<HudLayout.Element> elements = hudLayout.elements();
+        if (elements.isEmpty()) note(tr("No HUD elements found yet. The list fills in while the game is running.", "尚未发现 HUD 元素。游戏运行时会逐步补全列表。"));
+        for (HudLayout.Element e : elements) {
+            header(e.label());
+            number(tr("Horizontal", "水平"), tr("Move this element left or right.", "左右移动此元素。"), -HudLayout.MAX_OFFSET, HudLayout.MAX_OFFSET, 10, " px",
+                    () -> e.x, v -> { e.x = v; hudLayout.save(e); });
+            number(tr("Vertical", "垂直"), tr("Move this element up or down.", "上下移动此元素。"), -HudLayout.MAX_OFFSET, HudLayout.MAX_OFFSET, 10, " px",
+                    () -> e.y, v -> { e.y = v; hudLayout.save(e); });
+            number(tr("Size", "大小"), tr("Scale this element.", "缩放此元素。"), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE, 5, " %",
+                    () -> e.size, v -> { e.size = v; hudLayout.save(e); });
+        }
+        action(tr("Reset all", "全部重置"), tr("Every element back to where the game puts it.", "所有元素恢复为游戏默认位置。"), () -> {
+            hudLayout.resetAll();
+            build();
+        });
+    }
+
     private void buildDisplay() {
+        if (hudPage && GameActivity.luaBuild(activity)) {
+            buildHudLayout();
+            return;
+        }
+        if (GameActivity.luaBuild(activity)) {
+            if (hudLayout == null) hudLayout = new HudLayout(ini, folder);
+            header(tr("HUD layout", "HUD 布局"));
+            toggle(tr("Move HUD elements", "自定义 HUD 位置"), tr("Lets you move and resize the game's own HUD: health, items, the minimap and the rest. "
+                    + "Needs the game to be running once to find the elements. Works while you are in a village or a quest.",
+                    "允许移动并缩放游戏自带的 HUD：生命值、道具栏、小地图等。需要先运行一次游戏以发现这些元素。"),
+                    () -> hudLayout.enabled() ? 1 : 0, v -> hudLayout.setEnabled(v == 1));
+            action(tr("Edit HUD elements ›", "编辑 HUD 元素 ›"), tr("Position and size of each element.", "每个元素的位置与大小。"), () -> {
+                hudPage = true;
+                build();
+                scroll.scrollTo(0, 0);
+            });
+        }
         header(tr("Menu", "菜单"));
         String language = tr("Menu language", "菜单语言");
         int selected = chinese ? 1 : 0;
@@ -277,8 +351,29 @@ final class SettingsMenu {
                 }, v -> {
                     for (int i = 1; i < caps.length; i++) put(caps[i], i == v);
                 });
-        flag(tr("FPS counter", "帧率计数器"), tr("The number in the corner.", "在屏幕角落显示帧率。"), "no_fps",
+        flag(tr("FPS counter", "帧率计数器"), tr("The fps number on the screen.", "在屏幕上显示帧率。"), "no_fps",
                 true);
+        choice(tr("Overlay position", "悬浮窗位置"), tr("Where the counter and the box sit on the screen. Applies at once.", "帧率与指标框在屏幕上的位置。立即生效。"),
+                new String[] {tr("Top left", "左上"), tr("Top middle", "上中"), tr("Top right", "右上"),
+                        tr("Bottom left", "左下"), tr("Bottom middle", "下中"), tr("Bottom right", "右下")},
+                () -> iniInt("hud_pos", 0, 5, 0), v -> ini.set("hud_pos", String.valueOf(v)));
+        choice(tr("Overlay size", "悬浮窗大小"), tr("Size of the text in the box. Applies at once.", "指标框的文字大小。立即生效。"),
+                new String[] {tr("Small", "小"), tr("Normal", "标准"), tr("Large", "大")},
+                () -> iniInt("hud_size", 0, 2, 1), v -> ini.set("hud_size", String.valueOf(v)));
+        choice(tr("Overlay layout", "悬浮窗布局"), tr("Vertical: one line per item. Horizontal: all items in one row along the edge, "
+                        + "like Winlator's. Applies at once.", "纵向：每项一行。横向：所有项目排成一行。立即生效。"),
+                new String[] {tr("Vertical", "纵向"), tr("Horizontal", "横向")},
+                () -> iniInt("hud_horizontal", 0, 1, 0), v -> ini.set("hud_horizontal", String.valueOf(v)));
+        final int[] opacities = {100, 80, 60, 40, 20, 0};
+        choice(tr("Overlay opacity", "悬浮窗不透明度"), tr("How much of the box's background covers the game; the text stays solid. "
+                        + "0 leaves only the text. Applies at once.", "指标框背景遮住游戏画面的程度，文字始终不透明。0：仅显示文字。立即生效。"),
+                new String[] {"100 %", "80 %", "60 %", "40 %", "20 %", "0 %"}, () -> {
+                    final int cur = iniInt("hud_opacity", 0, 100, 100);
+                    int best = 0;
+                    for (int i = 1; i < opacities.length; i++)
+                        if (Math.abs(opacities[i] - cur) < Math.abs(opacities[best] - cur)) best = i;
+                    return best;
+                }, v -> ini.set("hud_opacity", String.valueOf(opacities[v])));
 
         header(tr("Performance overlay", "性能监视"));
         note(tr("More lines under the FPS counter, each on its own. With any of them on, the counter becomes a small box "
@@ -832,6 +927,14 @@ final class SettingsMenu {
         }
         String next = tr(" Takes effect on the next start.", "下次启动生效。");
         note(tr("For testing drivers and sending logs. If the game looks right, leave all of this as it is.", "用于测试驱动和收集日志。画面正常时可保留默认设置。"));
+        header(tr("HUD probe", "HUD 探测"));
+        note(tr("For mapping the game's HUD: leaves out a run of the frame's draws so you can see what disappears. "
+                + "Take a trace (the capture button) to see what each numbered draw is. Needs the HUD on screen.",
+                "用于定位游戏 HUD：不绘制每帧中的一段绘制调用，观察哪些画面元素消失。通过截取跟踪（截图按钮）可查看每个编号的绘制内容。需要屏幕上显示 HUD。"));
+        number(tr("Hide draws from", "隐藏起始编号"), tr("The number of the first draw to leave out.", "要隐藏的第一个绘制的编号。"),
+                0, 995, 5, "", () -> probeFrom(), v -> setProbe(v, probeCount()));
+        number(tr("Hide how many", "隐藏数量"), tr("How many draws in a row to leave out. 0 turns the probe off.", "连续隐藏的绘制数量。0 为关闭。"),
+                0, 40, 1, "", () -> probeCount(), v -> setProbe(probeFrom(), v));
         header(tr("Log", "日志"));
         flag(tr("Detailed log", "详细日志"),
                 tr("Writes much more to log.txt (every draw's state, textures…). Slower: only for a report.", "将每次绘制的状态、纹理等写入 log.txt，会降低性能。仅建议在收集报告时开启。"),
@@ -1111,6 +1214,8 @@ final class SettingsMenu {
         number(tr("Strength", "强度"), tr("How strongly the controller vibrates, as a share of the game's own vibration: 100 is as the game "
                 + "asks, 0 turns it off. Raise it if your controller's motors feel weak.", "手柄震动相对于游戏原始震动的强度：100 为游戏原值，0 为关闭。若手柄马达偏弱可调高。"),
                 0, 200, 10, " %", () -> cfg.rumble, v -> cfg.rumble = v);
+        toggle(tr("Vibrate the phone", "手机震动"), tr("When no controller with a motor is connected, play the game's vibration on the phone itself.", "未连接带马达的手柄时，用手机自身播放游戏的震动。"),
+                () -> cfg.rumblePhone ? 1 : 0, v -> cfg.rumblePhone = v == 1);
         action(tr("Test vibration", "测试震动"), tr("A short pulse on the connected controller at this strength.", "以当前强度让已连接的手柄短暂震动一下。"), () -> {
             if (!activity.rumbleTest())
                 android.widget.Toast.makeText(activity, tr("No controller with a vibration motor found.", "未找到带震动马达的手柄。"),
@@ -1119,6 +1224,25 @@ final class SettingsMenu {
         note(tr("Needs a controller Android can vibrate: wired and many Bluetooth ones, and on Android 12 and up the Xbox and "
                 + "PlayStation pads with both motors. The phone's own vibration for the touch controls is under Touch controls.",
                 "需要 Android 能驱动震动的手柄：有线手柄、多数蓝牙手柄；Android 12 及以上还支持 Xbox / PlayStation 双马达手柄。触控时手机自身的振动在「触控」中设置。"));
+
+        header(tr("Motion controls", "体感操控"));
+        toggle(tr("Gyro aiming", "体感瞄准"), tr("Use the phone's gyroscope as the console controller's motion sensor, for the game's gyro aiming "
+                + "(turn on gyro in the game's own options too). Hold the phone with both hands in landscape.",
+                "将手机陀螺仪作为主机手柄的体感传感器，用于游戏的体感瞄准（需同时在游戏内选项中开启体感）。请双手横向握持手机。"),
+                () -> iniInt("gyro", 0, 1, 0), v -> ini.set("gyro", String.valueOf(v)));
+        number(tr("Gyro sensitivity", "体感灵敏度"), tr("How far the view turns for a given turn of the phone. 100 is one to one.", "手机转动时视角的转动幅度，100 为一比一。"),
+                25, 300, 25, " %", () -> iniInt("gyro_sensitivity", 25, 300, 100), v -> ini.set("gyro_sensitivity", String.valueOf(v)));
+        number(tr("Gyro dead zone", "体感死区"), tr("Turns slower than this are ignored, so the hand's tremor doesn't drift the view.", "低于此速度的转动会被忽略，避免手抖带动视角。"),
+                0, 100, 5, " %", () -> iniInt("gyro_deadzone", 0, 100, 13), v -> ini.set("gyro_deadzone", String.valueOf(v)));
+        number(tr("Gyro smoothing", "体感平滑"), tr("Evens out jerky motion. More is steadier but a little slower to answer.", "使抖动的动作更平稳。数值越高越稳，但响应略慢。"),
+                0, 90, 10, " %", () -> iniInt("gyro_smoothing", 0, 90, 60), v -> ini.set("gyro_smoothing", String.valueOf(v)));
+        toggle(tr("Ignore knocks", "忽略撞击"), tr("Mutes the gyro for a moment when the phone is bumped, such as by pressing a clamped controller's trigger.", "手机受到撞击（如按下夹持手柄的扳机）时暂时屏蔽体感。"),
+                () -> iniInt("gyro_shock", 0, 1, 1), v -> ini.set("gyro_shock", String.valueOf(v)));
+        toggle(tr("Invert horizontal", "水平反向"), tr("Turn the view the other way when the phone turns left and right.", "手机左右转动时视角反向。"),
+                () -> iniInt("gyro_invert_yaw", 0, 1, 0), v -> ini.set("gyro_invert_yaw", String.valueOf(v)));
+        toggle(tr("Invert vertical", "垂直反向"), tr("Turn the view the other way when the phone tilts up and down.", "手机上下倾斜时视角反向。"),
+                () -> iniInt("gyro_invert_pitch", 0, 1, 0), v -> ini.set("gyro_invert_pitch", String.valueOf(v)));
+        note(tr("Needs a phone with a gyroscope. Changes apply within a second.", "需要带陀螺仪的手机。设置在一秒内生效。"));
 
         header(tr("Button mapping", "按键映射"));
         note(tr("Tap a Switch button, then press the controller button you want for it. Everything else keeps its usual "
@@ -2193,6 +2317,16 @@ final class SettingsMenu {
         "shadow_half", "shadow_quarter", "short_subgroups", "single_thread_pipelines", "small_object_culling",
         "texture_bias_1", "texture_bias_2", "tv_mode", "ultrawide", "verbose_log", "wide_view",
     };
+
+    // A number from mhr.ini within lo..hi (def when it isn't there or isn't a number)
+    private int iniInt(String name, int lo, int hi, int def) {
+        try {
+            final String v = ini.get(name);
+            if (v != null && !v.trim().isEmpty()) return Math.max(lo, Math.min(hi, Integer.parseInt(v.trim())));
+        } catch (NumberFormatException ignored) {
+        }
+        return def;
+    }
 
     private boolean has(String name) {
         return name != null && ini.on(name);

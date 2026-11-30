@@ -128,3 +128,10 @@ That driver also has no `multiDrawIndirect` (each multi-draw becomes one indirec
 
 Phones with less than 5 GB of RAM (or `low_memory`) keep the spare staging chunks and buffer mirrors at half. The
 per-frame arenas stay the same size: with less, the factory scene fell to 1 fps.
+
+## Mesa's shader cache (PanVK, Turnip)
+
+Mesa's drivers keep their compiled shaders in `$HOME/.cache`, which an Android app doesn't have, so PanVK logged
+`Failed to create /data/.cache for shader cache (Permission denied)---disabling` and compiled every pipeline again on
+every start (a 119 s warm-up on a Mali-G57). The port now points `MESA_SHADER_CACHE_DIR` at `mesa_cache` in the app's
+files folder before the driver loads, unless `env.MESA_SHADER_CACHE_DIR` in `mhr.ini` says otherwise.

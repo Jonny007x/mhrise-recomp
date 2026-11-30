@@ -1124,7 +1124,12 @@ void android_main(android_app* app) {
     // Why the last run ended, as Android recorded it (GameActivity writes it before the game starts)
     if (FILE* f = fopen((g_data + "/last_exit.txt").c_str(), "r")) {
         char line[512];
-        while (fgets(line, sizeof line, f)) printf("[android] %s", line);
+        while (fgets(line, sizeof line, f)) {
+            printf("[android] %s", line);
+            // Only a native crash (or no answer from Android at all) can be the GPU driver dying in the middle of a pipeline
+            // build; a swipe from recent apps or the low memory killer mid-build isn't (nvn/executor.cpp's pipeline guard).
+            if (!strstr(line, "a native crash") && !strstr(line, ": unknown")) setenv("NIER_EXIT_BENIGN", "1", 1);
+        }
         fclose(f);
         unlink((g_data + "/last_exit.txt").c_str());
     }

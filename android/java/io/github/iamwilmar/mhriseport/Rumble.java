@@ -32,9 +32,15 @@ final class Rumble {
     private long scannedAt = -SCAN_EVERY_MS;
     private boolean active;
     private final Runnable endTest = this::stop;
+    private final Context context;
+    private Vibrator phone;  // the phone's own motor, found when first needed
+
+    Rumble(Context context) {
+        this.context = context;
+    }
 
     // low, high: the game's amplitudes (0..1); percent: the player's strength
-    void set(float low, float high, int percent) {
+    void set(float low, float high, int percent, boolean phoneFallback) {
         synchronized (lock) {
             if (percent <= 0 || (low <= 0f && high <= 0f)) {
                 stopLocked();
@@ -46,6 +52,11 @@ final class Rumble {
                 scannedAt = now;
             }
             active = true;
+            if (pads.isEmpty() && phoneFallback) {
+                Vibrator own = phoneVibrator();
+                if (own != null) play(own, Math.max(low, high), percent);
+                return;
+            }
             for (Vibrator[] pad : pads) {
                 if (pad.length >= 2) {
                     play(pad[0], low, percent);
@@ -65,18 +76,18 @@ final class Rumble {
     }
 
     // Settings' Test: a firm pulse on both bands, so the strength can be felt while it is changed
-    void test(int percent) {
+    void test(int percent, boolean phoneFallback) {
         main.removeCallbacks(endTest);
-        set(0.9f, 0.9f, percent);
+        set(0.9f, 0.9f, percent, phoneFallback);
         main.postDelayed(endTest, 350);
     }
 
     // Whether any connected controller has a motor (for the menu's note)
-    boolean available() {
+    boolean available(boolean phoneFallback) {
         synchronized (lock) {
             scan();
             scannedAt = SystemClock.uptimeMillis();
-            return !pads.isEmpty();
+            return !pads.isEmpty() || (phoneFallback && phoneVibrator() != null);
         }
     }
 
@@ -85,6 +96,24 @@ final class Rumble {
         active = false;
         for (Vibrator[] pad : pads)
             for (Vibrator v : pad) v.cancel();
+        if (phone != null) phone.cancel();
+    }
+
+    private Vibrator phoneVibrator() {
+        if (phone != null) return phone;
+        try {
+            Vibrator v;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager manager = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                v = manager != null ? manager.getDefaultVibrator() : null;
+            } else {
+                v = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (v != null && v.hasVibrator()) phone = v;
+        } catch (RuntimeException e) {
+            System.err.println("[rumble] couldn't get the phone's vibrator: " + e);
+        }
+        return phone;
     }
 
     private void play(Vibrator v, float amplitude, int percent) {
