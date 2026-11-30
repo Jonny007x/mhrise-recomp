@@ -7921,9 +7921,11 @@ void Executor::restore_hud_element() {
 // As a frame ends: which pieces were on the screen, and (while the editor is open) the frame's pieces for it
 void Executor::end_hud_frame() {
     for (hud::Piece& p : hud_pieces_) p.on_screen = p.seen, p.seen = false;
+    // A change from the editor within a few frames: stat() on mhr.ini is cheap, the file is only read when it changed
+    if (frame_ % 3 == 0 && nnsdk::ini::stamp() != hud_stamp_) load_hud_layout(nnsdk::ini::read());
     hud_run_ = hud::Box();
     hud_run_piece_ = -1;
-    if (hud_editing_ && frame_ % 20 == 0 && !hud_drawn_.empty()) {
+    if (hud_editing_ && frame_ % 6 == 0 && !hud_drawn_.empty()) {
         const std::string path = nnsdk::ini::data_dir() + "/hud_pieces.txt";
         const std::string text = hud::describe(hud::group(hud_drawn_));
         if (FILE* f = fopen((path + ".tmp").c_str(), "w")) {

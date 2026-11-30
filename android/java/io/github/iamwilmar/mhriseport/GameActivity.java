@@ -434,7 +434,20 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         if (decor.getWindowToken() == null) return;
         if (pad != null) pad.releaseAll();
         File folder = SettingsMenu.gameFolder(this);
-        hudEditor = new HudEditor(this, new Ini(folder), folder, SettingsMenu.usesChinese(this), this::closeHudEditor);
+        hudEditor = new HudEditor(this, new Ini(folder), folder, SettingsMenu.usesChinese(this), new HudEditor.Host() {
+            @Override
+            public void hudEditorClosed() {
+                closeHudEditor();
+            }
+
+            @Override
+            public android.graphics.Rect gameArea() {
+                View content = getWindow().getDecorView();
+                int[] at = new int[2];
+                content.getLocationOnScreen(at);
+                return new android.graphics.Rect(at[0], at[1], at[0] + content.getWidth(), at[1] + content.getHeight());
+            }
+        });
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.TYPE_APPLICATION_PANEL,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN

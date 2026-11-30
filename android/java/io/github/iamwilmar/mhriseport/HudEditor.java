@@ -22,9 +22,12 @@ import java.util.List;
 final class HudEditor extends View {
     interface Host {
         void hudEditorClosed();
+
+        // Where the game's window is on the screen (it can leave out the camera's cutout, which this view covers)
+        android.graphics.Rect gameArea();
     }
 
-    private static final long SAVE_EVERY_MS = 150, REFRESH_EVERY_MS = 500;
+    private static final long SAVE_EVERY_MS = 50, REFRESH_EVERY_MS = 200;
 
     private final Host host;
     private final HudLayout layout;
@@ -82,16 +85,21 @@ final class HudEditor extends View {
         invalidate();
     }
 
-    // The game's picture on the screen, for the aspect ratio setting
+    // The game's picture in this view: in the middle of the game's window, in the shape the aspect ratio setting gives it
+    private final int[] origin = new int[2];
     private void measurePicture() {
-        float w = getWidth(), h = getHeight();
+        android.graphics.Rect area = host.gameArea();
+        getLocationOnScreen(origin);
+        if (area == null || area.isEmpty()) area = new android.graphics.Rect(origin[0], origin[1], origin[0] + getWidth(), origin[1] + getHeight());
+        float left = area.left - origin[0], top = area.top - origin[1];
+        float w = area.width(), h = area.height();
         float aspect = 16f / 9f;
         if (ini.on("aspect_stretch")) aspect = w / h;
         else if (ini.on("aspect_4_3")) aspect = 4f / 3f;
         else if (ini.on("aspect_21_9")) aspect = 21f / 9f;
         else if (ini.on("aspect_16_10")) aspect = 16f / 10f;
         float pw = Math.min(w, h * aspect), ph = pw / aspect;
-        picture.set((w - pw) / 2, (h - ph) / 2, (w + pw) / 2, (h + ph) / 2);
+        picture.set(left + (w - pw) / 2, top + (h - ph) / 2, left + (w + pw) / 2, top + (h + ph) / 2);
     }
 
     private float sx() {
