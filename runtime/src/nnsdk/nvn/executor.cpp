@@ -2449,7 +2449,8 @@ private:
     // issued, the trace (<data>/trazar) prints each one's number, and the draws listed here are not drawn. Hiding a
     // range and looking at the screen says which element those draws are; see docs/hud-probe.md.
     std::vector<std::pair<uint32_t, uint32_t>> probe_hide_;
-    uint32_t probe_index_ = 0;
+    uint32_t probe_index_ = 0, probe_total_ = 0;  // (the last frame's draw count, for counting from the end)
+    uint32_t probe_tail_skip_ = 0, probe_tail_count_ = 0, probe_hidden_ = 0;
     void refresh_probe_hide();
     // Perfil: tiempo total en run() (incluye la espera a la GPU) y en las esperas a la GPU.
     uint64_t prof_run_us_ = 0, prof_gpu_wait_us_ = 0, prof_submits_ = 0, prof_draws_ = 0;
@@ -7780,6 +7781,35 @@ void Executor::trace_draw(const cmd::Draw& d) {
                 st_.streams[k].divisor, static_cast<unsigned long long>(vb.address),
                 static_cast<unsigned long long>(vb.size), from.c_str(), vals.c_str());
     }
+    // Where the draw puts its vertices (the HUD probe): the bounding box of the positions, when the first attribute is
+    // three floats in the first stream. The HUD's draws are flat quads in the game's 1280x720 canvas, so this says where
+    // on the screen, and at which depth (the layer), each one is.
+    if (!st_.attribs.empty() && st_.attribs[0].format == 0x22 && st_.attribs[0].stream == 0 && !st_.streams.empty() &&
+        st_.streams[0].stride >= 12 && st_.vertex_buffers[0].address) {
+        const BufferRange& vb = st_.vertex_buffers[0];
+        const uint32_t stride = st_.streams[0].stride;
+        float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+        uint32_t used = 0;
+        for (int i = 0; i < d.count && i < 4096; i++) {
+            int64_t vertex = d.first + i;
+            if (d.index_type >= 0 && d.index_address) {
+                const uint32_t v = d.index_type == 0   ? reinterpret_cast<const uint8_t*>(d.index_address)[i]
+                                   : d.index_type == 1 ? reinterpret_cast<const uint16_t*>(d.index_address)[i]
+                                                       : reinterpret_cast<const uint32_t*>(d.index_address)[i];
+                if ((d.index_type == 1 && v == 0xFFFF) || (d.index_type == 2 && v == 0xFFFFFFFFu)) continue;  // (restart)
+                vertex = int64_t{v} + d.base_vertex;
+            }
+            if (vertex < 0 || (uint64_t(vertex) + 1) * stride > vb.size) continue;
+            const float* p = reinterpret_cast<const float*>(vb.address + uint64_t(vertex) * stride);
+            if (!(std::fabs(p[0]) < 1e6f && std::fabs(p[1]) < 1e6f && std::fabs(p[2]) < 1e6f)) continue;  // (not a position)
+            for (int k = 0; k < 3; k++) {
+                lo[k] = std::min(lo[k], p[k]);
+                hi[k] = std::max(hi[k], p[k]);
+            }
+            used++;
+        }
+        if (used) NVN_LOG("F   pos %u vertices: x %.1f..%.1f y %.1f..%.1f z %.3f..%.3f\n", used, lo[0], hi[0], lo[1], hi[1], lo[2], hi[2]);
+    }
     if (d.index_type >= 0 && d.index_address) {
         std::string vals;
         for (int i = 0; i < std::min(d.count, 8); i++) {
@@ -7797,6 +7827,13 @@ void Executor::trace_draw(const cmd::Draw& d) {
 void Executor::refresh_probe_hide() {
     probe_hide_.clear();
     const auto values = nnsdk::ini::read();
+    const auto tail = values.find("hud_probe_tail");  // "skip,count": counted back from the frame's last draw
+    unsigned skip = 0, count = 0;
+    if (tail != values.end()) sscanf(tail->second.c_str(), "%u,%u", &skip, &count);
+    if (skip != probe_tail_skip_ || count != probe_tail_count_)
+        NVN_LOG("HUD probe: hiding %u draws, %u back from the last (the last frame had %u draws)\n", count, skip, probe_total_);
+    probe_tail_skip_ = skip;
+    probe_tail_count_ = count;
     const auto it = values.find("hud_probe_hide");
     if (it == values.end()) return;
     const char* text = it->second.c_str();
@@ -8361,7 +8398,17 @@ void Executor::draw(const cmd::Draw& in) {
     st_.color.blend_enable = saved_blend;
     st_.depth_stencil = saved_depth;
     for (const auto& range : probe_hide_) {
-        if (probe_index_ >= range.first && probe_index_ <= range.second) return;  // (the HUD probe: not drawn)
+        if (probe_index_ >= range.first && probe_index_ <= range.second) {  // (the HUD probe: not drawn)
+            probe_hidden_++;
+            return;
+        }
+    }
+    if (probe_tail_count_ && probe_total_ > probe_index_) {
+        const uint32_t from_end = probe_total_ - 1 - probe_index_;  // 0 is the last draw of the last frame
+        if (from_end >= probe_tail_skip_ && from_end < probe_tail_skip_ + probe_tail_count_) {
+            probe_hidden_++;
+            return;
+        }
     }
     if (!p) {
         skip_draw(7);  // (pipeline)
@@ -12570,6 +12617,10 @@ void next_frame() {
     note_max(g_drop_stats.run_max_ns, g_executor.frame_run_ns_);
     g_last_frame_run_ns.store(g_executor.frame_run_ns_, std::memory_order_relaxed);
     g_executor.frame_run_ns_ = 0;
+    if (g_executor.probe_hidden_ && g_executor.frame_ % 120 == 0)
+        NVN_LOG("HUD probe: hid %u of %u draws this frame\n", g_executor.probe_hidden_, g_executor.probe_draw_);
+    g_executor.probe_hidden_ = 0;
+    g_executor.probe_total_ = g_executor.probe_draw_;
     g_executor.probe_draw_ = 0;
     g_executor.frame_++;
     g_executor.profile_frame();

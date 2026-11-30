@@ -7,8 +7,8 @@ bar, the item bar, the minimap. The probe finds that out.
    button, or `<data>/trazar`) prints each draw's number: `F draw #137 prim 4 n 6 …`, with its render target, viewport,
    scissor, vertex values, and the shaders and textures it binds. The HUD is the run of draws near the end of the frame
    that render to the full screen with blending.
-2. **Hide a run.** Settings → Debug → HUD probe: *Hide draws from* and *Hide how many*, or `hud_probe_hide = 140-149` in
-   `mhr.ini`. It applies within a second. The listed draws are not drawn, so whatever disappears from the screen is what
+2. **Hide a run.** Settings → Debug → HUD probe: *Skip the last draws* and *Hide how many* (counted back from the end of
+   the frame, where the HUD is drawn), or `hud_probe_tail = 0,20` in `mhr.ini`. By absolute number: `hud_probe_hide = 140-149`. It applies within a second. The listed draws are not drawn, so whatever disappears from the screen is what
    those draws were.
 3. **Narrow down.** Start with a wide run over the HUD's draws, then halve it until one element goes. Write down the
    numbers (and what vanished), in the same scene: numbers shift between scenes, but stay the same while the scene's HUD

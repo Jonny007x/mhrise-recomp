@@ -183,30 +183,20 @@ final class SettingsMenu {
         }
     }
 
-    // mhr.ini hud_probe_hide = "first-last" (see docs/hud-probe.md)
-    private int probeFrom() {
-        String v = ini.get("hud_probe_hide");
+    // mhr.ini hud_probe_tail = "skip,count" (see docs/hud-probe.md)
+    private int tailValue(int index) {
+        String v = ini.get("hud_probe_tail");
         if (v == null) return 0;
         try {
-            return Integer.parseInt(v.split("-")[0].trim());
-        } catch (NumberFormatException e) {
+            return Integer.parseInt(v.split(",")[index].trim());
+        } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
             return 0;
         }
     }
 
-    private int probeCount() {
-        String v = ini.get("hud_probe_hide");
-        if (v == null) return 0;
-        try {
-            String[] p = v.split("-");
-            return p.length < 2 ? 1 : Integer.parseInt(p[1].trim()) - Integer.parseInt(p[0].trim()) + 1;
-        } catch (NumberFormatException e) {
-            return 0;
-        }
-    }
-
-    private void setProbe(int from, int count) {
-        ini.set("hud_probe_hide", count <= 0 ? null : from + "-" + (from + count - 1));
+    private void setTail(int skip, int count) {
+        ini.set("hud_probe_hide", null);  // (the older absolute setting: it would keep hiding its draws)
+        ini.set("hud_probe_tail", count <= 0 ? null : skip + "," + count);
     }
 
     private HudLayout hudLayout;
@@ -931,10 +921,11 @@ final class SettingsMenu {
         note(tr("For mapping the game's HUD: leaves out a run of the frame's draws so you can see what disappears. "
                 + "Take a trace (the capture button) to see what each numbered draw is. Needs the HUD on screen.",
                 "用于定位游戏 HUD：不绘制每帧中的一段绘制调用，观察哪些画面元素消失。通过截取跟踪（截图按钮）可查看每个编号的绘制内容。需要屏幕上显示 HUD。"));
-        number(tr("Hide draws from", "隐藏起始编号"), tr("The number of the first draw to leave out.", "要隐藏的第一个绘制的编号。"),
-                0, 995, 5, "", () -> probeFrom(), v -> setProbe(v, probeCount()));
-        number(tr("Hide how many", "隐藏数量"), tr("How many draws in a row to leave out. 0 turns the probe off.", "连续隐藏的绘制数量。0 为关闭。"),
-                0, 40, 1, "", () -> probeCount(), v -> setProbe(probeFrom(), v));
+        number(tr("Skip the last draws", "跳过末尾绘制数"), tr("How many of the frame's last draws to keep drawn before the run that is left out. The HUD is drawn "
+                + "at the very end of the frame, so start at 0.", "在被隐藏的区间之前，保留绘制的末尾绘制数量。HUD 在每帧的最后绘制，所以从 0 开始。"),
+                0, 1995, 5, "", () -> tailValue(0), v -> setTail(v, tailValue(1)));
+        number(tr("Hide how many", "隐藏数量"), tr("How many draws in a row to leave out, counted back from there. 0 turns the probe off.", "从该处向前连续隐藏的绘制数量。0 为关闭。"),
+                0, 60, 1, "", () -> tailValue(1), v -> setTail(tailValue(0), v));
         header(tr("Log", "日志"));
         flag(tr("Detailed log", "详细日志"),
                 tr("Writes much more to log.txt (every draw's state, textures…). Slower: only for a report.", "将每次绘制的状态、纹理等写入 log.txt，会降低性能。仅建议在收集报告时开启。"),
