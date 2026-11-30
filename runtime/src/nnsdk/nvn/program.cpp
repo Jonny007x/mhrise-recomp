@@ -290,7 +290,7 @@ bool translation_key(const nvn::ProgramStage& stage, size_t bound, const nvnshad
     h.u32(o.broken_unreachable);
     if (o.broken_pack_half) h.u32(0x48414C34);  // (only where it's on; 4: integer packing, F2F.F16.F32 and the point size)
     if (o.demote_reorder) h.u32(0x44454D4F);  // (only where it's on: other GPUs keep their keys)
-    if (o.warp_barriers) h.u32(0x57415232);  // (only where it's on: other GPUs keep their keys; 2: every workgroup size)
+    if (o.warp_barriers) h.u32(0x57415250);  // (only where it's on: other GPUs keep their keys)
     if (!o.multi_viewport) h.u32(0x4D56);  // (solo sin multiViewport: las claves de siempre no cambian)
     h.u32(o.shared_to_local);
     h.u32(o.optimize_stages);
@@ -385,8 +385,8 @@ bool translate_stage(nvn::ProgramStage& out, uint64_t previous_stores = ~0ull, i
     options.input_types = input_types;
     if (nvn::VkContext* c = nvn::vk()) {
         options.subgroup_size = c->subgroup.subgroupSize;
-        // Subgroups smaller than the Switch's warp of 32 (Mali: 16): barriers for the compute shaders that count on a
-        // warp's lockstep (Options::warp_barriers). Mining and attacks hung a Dimensity 8300's GPU on a5411674ebfff7ec
+        // Subgroups smaller than the Switch's warp of 32 (Mali: 16): barriers for the compute shaders of one warp that
+        // count on lockstep (Options::warp_barriers). Mining and attacks hung a Dimensity 8300's GPU on a5411674ebfff7ec
         // (32 invocations, counts read back from shared memory with no barrier: the loops ran on garbage).
         // <datos>/no_warp_barriers at translation (at start-up): without them, as before.
         options.warp_barriers = c->subgroup.subgroupSize < 32 && !NVN_FLAG("no_warp_barriers");
@@ -522,7 +522,7 @@ bool translate_stage(nvn::ProgramStage& out, uint64_t previous_stores = ~0ull, i
             NVN_LOG("shader %016llx (%s): memoria compartida privada de cada invocación a memoria local (%d accesos)\n",
                     static_cast<unsigned long long>(print), nvnshader::stage_name(out.shader.stage), out.shader.shared_to_local);
         if (ok && out.shader.warp_barriers)
-            NVN_LOG("shader %016llx (%s): warps split into smaller subgroups, %d barriers added in its main flow\n",
+            NVN_LOG("shader %016llx (%s): one Switch warp on smaller subgroups, %d barriers added in its main flow\n",
                     static_cast<unsigned long long>(print), nvnshader::stage_name(out.shader.stage), out.shader.warp_barriers);
         if (ok && out.shader.conditional_barriers) {
             NVN_LOG("shader %016llx (%s): %d barreras en flujo condicional, %s%s%s\n", static_cast<unsigned long long>(print),

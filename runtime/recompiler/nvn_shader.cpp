@@ -8,7 +8,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
-#include <string_view>
 #include <vector>
 
 #include "shader_recompiler/backend/spirv/emit_spirv.h"
@@ -318,41 +317,34 @@ int shared_to_local(Shader::IR::Program& program, const std::array<u32, 3>& work
 }  // namespace
 
 // Options::warp_barriers. Only at the top level (every invocation gets there together: a barrier there can't hang),
-// and only until the first return inside a branch (after it some invocations may be gone). One goes in before the first
-// shared read that follows shared writes, and at the end of the main flow's block before an if or a loop, so
-// that reads inside them see the writes too.
+// and only until the first return inside a branch (after it some invocations may be gone).
 int add_warp_barriers(Shader::IR::Program& program) {
     using Shader::IR::AbstractSyntaxNode;
     using Shader::IR::Opcode;
-    auto writes = [](Opcode op) {
-        switch (op) {
-            case Opcode::WriteSharedU8: case Opcode::WriteSharedU16: case Opcode::WriteSharedU32:
-            case Opcode::WriteSharedU64: case Opcode::WriteSharedU128:
-                return true;
-            default:
-                return Shader::IR::NameOf(op).starts_with("SharedAtomic");
+    auto writes_shared = [](Shader::IR::Block* block) {
+        for (Shader::IR::Inst& inst : block->Instructions()) {
+            switch (inst.GetOpcode()) {
+                case Opcode::WriteSharedU8: case Opcode::WriteSharedU16: case Opcode::WriteSharedU32:
+                case Opcode::WriteSharedU64: case Opcode::WriteSharedU128:
+                case Opcode::SharedAtomicIAdd32: case Opcode::SharedAtomicExchange32:
+                    return true;
+                default:
+                    break;
+            }
         }
+        return false;
     };
-    auto reads = [](Opcode op) { return Shader::IR::NameOf(op).starts_with("LoadShared"); };
     int depth = 0, added = 0;
     bool dirty = false;
-    Shader::IR::Block* last = nullptr;  // the main flow's block right before this node, if there is one
     for (AbstractSyntaxNode& node : program.syntax_list) {
         switch (node.type) {
             case AbstractSyntaxNode::Type::If:
             case AbstractSyntaxNode::Type::Loop:
-                if (depth == 0 && dirty && last) {
-                    Shader::IR::IREmitter{*last}.Barrier();
-                    added++;
-                    dirty = false;
-                }
                 depth++;
-                last = nullptr;
                 break;
             case AbstractSyntaxNode::Type::EndIf:
             case AbstractSyntaxNode::Type::Repeat:
                 depth--;
-                last = nullptr;
                 break;
             case AbstractSyntaxNode::Type::Return:
             case AbstractSyntaxNode::Type::Unreachable:
@@ -360,21 +352,15 @@ int add_warp_barriers(Shader::IR::Program& program) {
                 break;
             case AbstractSyntaxNode::Type::Block: {
                 Shader::IR::Block* block = node.data.block;
-                auto& code = block->Instructions();
-                for (auto it = code.begin(); it != code.end(); ++it) {
-                    const Opcode op = it->GetOpcode();
-                    if (op == Opcode::Barrier) {
-                        if (depth == 0) dirty = false;
-                        continue;
-                    }
-                    if (depth == 0 && dirty && op != Opcode::Phi && reads(op)) {
-                        Shader::IR::IREmitter{*block, it}.Barrier();
-                        added++;
-                        dirty = false;
-                    }
-                    if (writes(op)) dirty = true;
+                if (depth == 0 && dirty) {
+                    auto at = block->Instructions().begin();  // after the phis, which have to come first
+                    while (at != block->Instructions().end() && at->GetOpcode() == Opcode::Phi) ++at;
+                    Shader::IR::IREmitter ir{*block, at};
+                    ir.Barrier();
+                    added++;
+                    dirty = false;
                 }
-                last = depth == 0 ? block : nullptr;
+                if (writes_shared(block)) dirty = true;
                 break;
             }
             default:
@@ -430,7 +416,7 @@ bool translate(const uint8_t* code, size_t max_size, const Options& options, Tra
         if (options.warp_barriers && compute) {
             const auto wg = env.WorkgroupSize();
             const uint32_t size = wg[0] * wg[1] * wg[2];
-            if (size > options.subgroup_size) out.warp_barriers = add_warp_barriers(program);
+            if (size > options.subgroup_size && size <= 32) out.warp_barriers = add_warp_barriers(program);
         }
         if (options.ir) {
             *options.ir = Shader::IR::DumpProgram(program);
