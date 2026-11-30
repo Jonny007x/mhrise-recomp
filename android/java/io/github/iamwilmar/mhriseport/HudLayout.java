@@ -11,11 +11,12 @@ import java.util.List;
 import java.util.Locale;
 
 // The HUD layout (Settings → Display → HUD layout): pieces of the game's interface the player moved and sized, kept in
-// mhr.ini as hud_piece.N = "x0,y0,x1,y1,dx,dy,size|ax:ay ax:ay ..." and read by the renderer
+// mhr.ini as hud_piece.N = "x0,y0,x1,y1,dx,dy,width,height|ax:ay ax:ay ..." and read by the renderer
 // (runtime/src/nnsdk/nvn/hud_parts.h says what a piece is). While the editor is open (hud_editing = 1) the renderer
 // writes the pieces it is drawing to hud_pieces.txt, which is what the editor puts its frames on.
 //
-// Everything is in pixels of the game's 1920x1080 interface canvas; the size is a percentage, about the piece's middle.
+// Everything is in pixels of the game's 1920x1080 interface canvas; width and height are percentages, about the piece's
+// middle (a layout from before they were apart has one size: the width, and the height the same).
 final class HudLayout {
     static final int MAX_PIECES = 48, MAX_ANCHORS = 64;
     static final int MIN_SIZE = 30, MAX_SIZE = 300;
@@ -25,10 +26,16 @@ final class HudLayout {
         int slot = -1;  // its hud_piece number, -1 while it is only on the screen
         float x0, y0, x1, y1;
         final List<float[]> anchors = new ArrayList<>();
-        int dx, dy, size = 100;
+        int dx, dy, width = 100, height = 100;
 
         boolean isDefault() {
-            return dx == 0 && dy == 0 && size == 100;
+            return dx == 0 && dy == 0 && width == 100 && height == 100;
+        }
+
+        // Both sizes by the same factor, so the piece keeps the shape it was given
+        void resize(float factor, int startWidth, int startHeight) {
+            width = Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(startWidth * factor)));
+            height = Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(startHeight * factor)));
         }
 
         boolean shares(Piece other) {
@@ -40,14 +47,15 @@ final class HudLayout {
 
         // Its box with its placement: x0, y0, x1, y1
         float[] placed() {
-            float k = size / 100f, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-            return new float[] {cx + (x0 - cx) * k + dx, cy + (y0 - cy) * k + dy, cx + (x1 - cx) * k + dx, cy + (y1 - cy) * k + dy};
+            float kx = width / 100f, ky = height / 100f, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+            return new float[] {cx + (x0 - cx) * kx + dx, cy + (y0 - cy) * ky + dy, cx + (x1 - cx) * kx + dx, cy + (y1 - cy) * ky + dy};
         }
     }
 
     private final Ini ini;
     private final File folder;
     float canvasWidth = 1920;  // the interface's canvas, as the renderer last said: wider when the game lays it out wide
+    float squeeze = -1;        // how much the renderer narrows the interface now (-1: it didn't say)
 
     HudLayout(Ini ini, File folder) {
         this.ini = ini;
@@ -76,6 +84,14 @@ final class HudLayout {
         if (!list.isFile()) return out;
         try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(list), StandardCharsets.UTF_8))) {
             for (String line; (line = in.readLine()) != null; ) {
+                if (line.startsWith("squeeze ")) {
+                    try {
+                        squeeze = Float.parseFloat(line.substring(8).trim());
+                    } catch (NumberFormatException ignored) {
+                        // (keep the last one)
+                    }
+                    continue;
+                }
                 if (line.startsWith("canvas ")) {
                     try {
                         canvasWidth = Float.parseFloat(line.substring(7).trim());
@@ -116,7 +132,8 @@ final class HudLayout {
             p.slot = -1;
             return;
         }
-        StringBuilder b = new StringBuilder(String.format(Locale.ROOT, "%.1f,%.1f,%.1f,%.1f,%d,%d,%d|", p.x0, p.y0, p.x1, p.y1, p.dx, p.dy, p.size));
+        StringBuilder b = new StringBuilder(
+                String.format(Locale.ROOT, "%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d|", p.x0, p.y0, p.x1, p.y1, p.dx, p.dy, p.width, p.height));
         for (float[] a : p.anchors) b.append(String.format(Locale.ROOT, " %.1f:%.1f", a[0], a[1]));
         ini.set("hud_piece." + p.slot, b.toString());
     }
@@ -125,7 +142,7 @@ final class HudLayout {
         if (p.slot >= 0) ini.set("hud_piece." + p.slot, null);
         p.slot = -1;
         p.dx = p.dy = 0;
-        p.size = 100;
+        p.width = p.height = 100;
     }
 
     void resetAll() {
@@ -149,7 +166,7 @@ final class HudLayout {
         return false;
     }
 
-    // "x0,y0,x1,y1[,dx,dy,size]|ax:ay ax:ay"
+    // "x0,y0,x1,y1[,dx,dy,width[,height]]|ax:ay ax:ay"
     private static Piece parse(String text, boolean withPlacement) {
         int bar = text.indexOf('|');
         if (bar < 0) return null;
@@ -164,7 +181,8 @@ final class HudLayout {
             if (withPlacement) {
                 p.dx = Math.round(Float.parseFloat(head[4]));
                 p.dy = Math.round(Float.parseFloat(head[5]));
-                p.size = Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(Float.parseFloat(head[6]))));
+                p.width = Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(Float.parseFloat(head[6]))));
+                p.height = head.length > 7 ? Math.max(MIN_SIZE, Math.min(MAX_SIZE, Math.round(Float.parseFloat(head[7])))) : p.width;
             }
             for (String a : text.substring(bar + 1).trim().split("[ ,]+")) {
                 int colon = a.indexOf(':');

@@ -52,7 +52,7 @@ jobs:
             echo "::error::Missing the RELEASE_KEYSTORE_B64 / RELEASE_KS_PASS repository secrets" >&2
             exit 1
           fi
-          export RELEASE=1 KEYSTORE="$RUNNER_TEMP/release.jks" KEY_ALIAS=recomp
+          export RELEASE=1 KEYSTORE="$RUNNER_TEMP/release.jks" KEY_ALIAS=recomp VERSION="${GITHUB_REF_NAME#v}"
           APK_OUT="build/mhriseport-${GITHUB_REF_NAME}.apk" bash tools/build_apk.sh
           APK_OUT="build/mhriseport-${GITHUB_REF_NAME}-antutu.apk" PACKAGE=com.antutu.ABenchMark \
             LABEL="MH Rise port (AnTuTu)" bash tools/build_apk.sh

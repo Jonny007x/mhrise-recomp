@@ -2048,6 +2048,7 @@ private:
         // antes de pasar a la huella.
         bool watched = false;
         std::vector<uint64_t> watch_keys;
+        uint64_t revision = 0;  // a new one each time the GPU's contents change (gather_snapshots_), even within a submit
     };
     // Vigilancia de overlays (en vivo, con watch_overlays; apagada por defecto): cada overlay que se usa en un frame se
     // revisaba con la huella de su rango entero (los que escriben los compute miden megas). Vigilado, sin páginas escritas
@@ -2121,6 +2122,7 @@ private:
         --it;
         if (address >= it->first + it->second.size) return;
         it->second.written = submitted_.load(std::memory_order_relaxed) + 1;
+        it->second.revision = ++overlay_revision_;
         it->second.writers |= writer;
         note_gpu_write_vs_mirrors(it->first, it->second.size, writer == kWrittenByCompute ? "SSBO de compute" : "SSBO de un draw");
         if (vigilar_nan_) {  // DEPURACIÓN
@@ -2382,8 +2384,23 @@ private:
         uint64_t address = 0, size = 0;
         GatherParts parts;
         Staging::Alloc al{};
+        bool keep = false;            // kept for the next draws (gather_snapshots_): its range is watched
+        std::vector<uint64_t> pages;  // (then its watch keys, as of its copy)
     };
     bool gather_collect(uint64_t address, uint64_t size, GatherParts* parts);  // false: no overlay touches the range
+    // A stream copied for a draw (step 3 of the vertex gathering) is kept for the rest of the command buffer: the next
+    // draw that reads the same range takes it as it is while neither the game's pages (watched) nor the GPU's parts
+    // (their revisions) changed. Crowds (Buddy Plaza, Narwa's fight) drew the same mixed streams draw after draw, each
+    // copy ending the render pass. After yun-wulian's reuse of mixed snapshots.
+    struct GatherSnapshot {
+        Staging::Alloc al{};
+        std::vector<uint64_t> pages;                           // the watch keys of its range
+        std::vector<std::pair<uint64_t, uint64_t>> parts;      // each part's start and revision
+    };
+    std::map<std::pair<uint64_t, uint64_t>, GatherSnapshot> gather_snapshots_;
+    bool gather_snapshot_current(GatherSnapshot& snap, const GatherJob& job);
+    uint64_t overlay_revision_ = 0;
+    uint64_t prof_gather_reused_ = 0;
     void gather_emit(const GatherJob& job);                                     // the copies; the caller does the barriers
     uint64_t submit_index_ = 0;  // envíos ejecutados: la caché de vértices revisa una vez por envío
     std::vector<Texture*> frame_targets_, frame_uploads_;  // para los volcados de depuración
@@ -2505,6 +2522,7 @@ private:
     hud::Box hud_run_;                     // the run the last element was in, and its piece (-1: none)
     int hud_run_piece_ = -1;
     float hud_squeeze_ = 1.0f;     // Wide screen: the interface narrowed by this, as the picture is stretched by it
+    bool hud_ui_wide_ = false;     // The game draws its interface into a target of the picture's shape (the window patch)
     float hud_run_squeeze_x_ = 0;  // (the point the run it is in narrows toward, once its first piece set it)
     bool hud_run_sided_ = false;
     float hud_canvas_width_ = 1920.0f;  // (the interface's canvas, for the editor: wider when the game lays it out wide)
@@ -2807,6 +2825,7 @@ void Executor::begin() {
         wait_slot(f);  // su staging y sus descriptores ya no los lee la GPU
     }
     const size_t used_chunks = f.staging.used_chunks();
+    gather_snapshots_.clear();  // (their copies are in the staging that goes now)
     f.staging.reset();
     f.staging.trim(std::max<size_t>(used_chunks, 1), kStagingChunk);
     // El tope de staging es por envío: los demás contextos guardaban su pico hasta reutilizarse (6 x 128 MB).
@@ -3045,6 +3064,7 @@ void Executor::compact_overlays() {
         const VkDeviceSize skew = k.address & 255;
         memcpy(a.data + skew, k.bytes.data(), k.bytes.size());
         Overlay& o = overlays_[k.address];
+        o.revision = ++overlay_revision_;
         o.buffer = a.buffer;
         o.offset = a.offset + skew;
         o.data = a.data + skew;
@@ -7954,6 +7974,11 @@ void Executor::move_hud_element(const cmd::Draw& d) {
         }
         return;
     }
+    // Into a target wider than 16:9, the game fits its interface to that shape itself (each element's own width scaled
+    // back, its place kept to its side of the screen): nothing to narrow
+    // (learnt from the first frames with a wider picture, which are squeezed until then; the window patch is set at start)
+    hud_ui_wide_ = ui_w * 9 > ui_h * 16 + ui_h / 4;
+    if (!hud_layout_on_ && !hud_editing_ && hud_ui_wide_) return;
     const BufferRange& u = st_.bindings[static_cast<int>(Stage::Vertex)].uniforms[0];
     if (!u.address || u.size < (hud::kMatrixFloat + hud::kMatrixFloats + 1) * sizeof(float)) return;
     float* m = reinterpret_cast<float*>(u.address) + hud::kMatrixFloat;
@@ -7995,12 +8020,13 @@ void Executor::move_hud_element(const cmd::Draw& d) {
     const float squeeze = hud_squeeze_;
     const float across = reinterpret_cast<const float*>(u.address)[16];  // (the interface's projection: 2 / its width)
     if (across > 0.0f) hud_canvas_width_ = 2.0f / across;
-    if (!moves && (squeeze == 1.0f || full_screen)) return;
+    const bool squeezing = squeeze != 1.0f && !full_screen;
+    if (!moves && !squeezing) return;
     memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
     hud_restore_.matrix = m;
     if (moves) hud::place(m, hud_pieces_[piece]);
-    if (squeeze != 1.0f && !backdrop) hud::squeeze(m, hud_run_squeeze_x_, squeeze);
-    else if (squeeze != 1.0f && !full_screen) hud::shift(m, hud_run_squeeze_x_, squeeze);
+    if (squeezing && !backdrop) hud::squeeze(m, hud_run_squeeze_x_, squeeze);
+    else if (squeezing) hud::shift(m, hud_run_squeeze_x_, squeeze);
     copied_.invalidate(u.address, u.size);
 }
 
@@ -8019,15 +8045,16 @@ void Executor::end_hud_frame() {
     if (frame_ % 3 == 0 && nnsdk::ini::stamp() != hud_stamp_) load_hud_layout(nnsdk::ini::read());
     // How much the game's frame is stretched to the picture (none when the game renders at the picture's shape itself)
     const float shape = g_picture_aspect.load(std::memory_order_relaxed) / g_output_aspect.load(std::memory_order_relaxed);
-    // <data>/hud_stretch (live, Display → HUD shape → Stretched): the interface stretched with the picture, as it was
-    hud_squeeze_ = std::fabs(shape - 1.0f) > 0.01f && !NVN_FLAG("hud_stretch") ? shape : 1.0f;
+    // Only a 16:9 interface stretched over a wider picture is narrowed back; when the game fits it to the window patch's
+    // shape itself, what it draws is left as it is
+    hud_squeeze_ = !hud_ui_wide_ && std::fabs(shape - 1.0f) > 0.01f ? shape : 1.0f;
     hud_run_ = hud::Box();
     hud_run_piece_ = -1;
     hud_run_sided_ = false;
     if (hud_editing_ && frame_ % 6 == 0 && !hud_drawn_.empty()) {
         const std::string path = nnsdk::ini::data_dir() + "/hud_pieces.txt";
-        char canvas[32];
-        snprintf(canvas, sizeof canvas, "canvas %.0f\n", hud_canvas_width_);
+        char canvas[64];
+        snprintf(canvas, sizeof canvas, "canvas %.0f\nsqueeze %.4f\n", hud_canvas_width_, hud_squeeze_);
         const std::string text = canvas + hud::describe(hud::group(hud_drawn_));
         if (FILE* f = fopen((path + ".tmp").c_str(), "w")) {
             fwrite(text.data(), 1, text.size(), f);
@@ -8632,6 +8659,22 @@ void Executor::draw_unmoved(const cmd::Draw& in) {
                 prof_gather_capped_++;
                 continue;
             }
+            // Copied for an earlier draw of this command buffer and unchanged since: that copy, without a new one
+            if (auto it = gather_snapshots_.find({job.address, job.size}); it != gather_snapshots_.end()) {
+                if (gather_snapshot_current(it->second, job)) {
+                    gathered_buf[job.stream] = it->second.al.buffer;
+                    gathered_off[job.stream] = it->second.al.offset;
+                    prof_gather_reused_++;
+                    continue;
+                }
+                job.pages = std::move(it->second.pages);  // (the keys as collect left them: the copy below starts from there)
+                job.keep = true;
+                gather_snapshots_.erase(it);
+            } else if (nnsdk::watch::watchable(job.address, job.size)) {
+                std::lock_guard lock(wb_mutex_);
+                nnsdk::watch::collect(job.address, job.size, job.pages, nullptr);  // (the pages closed before the copy)
+                job.keep = true;
+            }
             jobs.push_back(std::move(job));
         }
         if (!jobs.empty()) {
@@ -8656,9 +8699,15 @@ void Executor::draw_unmoved(const cmd::Draw& in) {
                     barrier();
                     for (const GatherJob& job : jobs) gather_emit(job);  // and the GPU's parts on top
                     barrier();
-                    for (const GatherJob& job : jobs) {
+                    for (GatherJob& job : jobs) {
                         gathered_buf[job.stream] = job.al.buffer;
                         gathered_off[job.stream] = job.al.offset;
+                        if (!job.keep) continue;
+                        GatherSnapshot& snap = gather_snapshots_[{job.address, job.size}];
+                        snap.al = job.al;
+                        snap.pages = std::move(job.pages);
+                        snap.parts.clear();
+                        for (auto [o, start] : job.parts) snap.parts.push_back({start, o->revision});
                     }
                     gather_frame_count_++;
                     gather_frame_bytes_ += bytes;
@@ -9679,9 +9728,10 @@ Executor::BufferCopySource Executor::copy_from_overlay(uint64_t src, uint64_t ds
     barrier();
     // Lo de dst ya no está en la memoria del juego: para uniones y compactaciones es de la GPU (sin `written`: la
     // devolución sigue como antes).
-    if (auto it = overlays_.upper_bound(dst);
-        keep_gpu_overlays_ && it != overlays_.begin() && dst < std::prev(it)->first + std::prev(it)->second.size)
-        std::prev(it)->second.writers |= kWrittenByCopy;
+    if (auto it = overlays_.upper_bound(dst); it != overlays_.begin() && dst < std::prev(it)->first + std::prev(it)->second.size) {
+        std::prev(it)->second.revision = ++overlay_revision_;
+        if (keep_gpu_overlays_) std::prev(it)->second.writers |= kWrittenByCopy;
+    }
     // A copy for the CPU to read (readback_copies_): returned to the game's memory once this submit finishes.
     if (readback_copies_ && !write_back_on_)
         if (auto it = overlays_.upper_bound(dst); it != overlays_.begin()) {
@@ -10084,6 +10134,17 @@ bool Executor::gather_collect(uint64_t address, uint64_t size, GatherParts* part
     return !parts->empty();
 }
 
+// Still what the draw would copy: the same GPU parts, none written since, and none of the game's pages written either
+bool Executor::gather_snapshot_current(GatherSnapshot& snap, const GatherJob& job) {
+    if (snap.parts.size() != job.parts.size()) return false;
+    for (size_t i = 0; i < job.parts.size(); i++)
+        if (snap.parts[i].first != job.parts[i].second || snap.parts[i].second != job.parts[i].first->revision) return false;
+    std::vector<std::pair<size_t, size_t>> changed;
+    std::lock_guard lock(wb_mutex_);
+    nnsdk::watch::collect(job.address, job.size, snap.pages, &changed);
+    return changed.empty();
+}
+
 void Executor::gather_emit(const GatherJob& job) {
     for (auto [o, start] : job.parts) {
         const uint64_t from = std::max(job.address, start), to = std::min(job.address + job.size, start + o->size);
@@ -10281,6 +10342,7 @@ const Executor::Overlay* Executor::merge_overlays(uint64_t address, uint64_t siz
         std::unique_lock wb_lock(wb_mutex_);
         memcpy(pa.data + pskew, reinterpret_cast<const void*>(pc.start), pc.size);
         Overlay& po = overlays_[pc.start];
+        po.revision = ++overlay_revision_;
         po.buffer = pa.buffer;
         po.offset = pa.offset + pskew;
         po.data = pa.data + pskew;
@@ -10309,6 +10371,7 @@ const Executor::Overlay* Executor::merge_overlays(uint64_t address, uint64_t siz
         memcpy(a.data + skew, reinterpret_cast<const void*>(address), size);
         if (size <= kWriteBackMax && write_back_on_) wb_reference(address, size);  // lo de la CPU al crearlo
         Overlay& o = overlays_[address];
+        o.revision = ++overlay_revision_;
         o.buffer = a.buffer;
         o.offset = a.offset + skew;
         o.data = a.data + skew;
@@ -10404,6 +10467,7 @@ const Executor::Overlay* Executor::make_overlay(uint64_t address, uint64_t size,
     // devolución apagada no se devuelven hasta que se rehagan.
     if (size <= kWriteBackMax && write_back_on_) wb_reference(address, size);  // lo de la CPU al crearlo
     Overlay& o = overlays_[address];
+    o.revision = ++overlay_revision_;
     o.buffer = a.buffer;
     o.offset = a.offset + skew;
     o.data = a.data + skew;
@@ -10905,6 +10969,7 @@ std::map<uint64_t, Executor::Overlay>::iterator Executor::overlay_containing(uin
 
 void Executor::patch_overlay(std::map<uint64_t, Overlay>::iterator it, uint64_t address, uint64_t size) {
     Overlay& o = it->second;
+    o.revision = ++overlay_revision_;
     const uint64_t start = it->first;
     split_why_ = "parche de overlay (escritura de la CPU)";
     end_render_pass();  // las copias no van dentro de un pase
@@ -12512,12 +12577,13 @@ void Executor::profile_frame() {
         prof_lost_.clear();
         prof_merged_ = prof_merged_parts_ = prof_merged_bytes_ = prof_partial_patched_ = prof_split_ = 0;
     }
-    if (prof_gather_ || prof_gather_capped_)  // every merge ends the pass: this shows what they cost
+    if (prof_gather_ || prof_gather_capped_ || prof_gather_reused_)  // every merge ends the pass: this shows what they cost
         NVN_LOG("perfil overlays: %.1f vertex stream copies per frame (%.1f streams, %.1f KB; each one ends the "
-                "pass), %.1f skipped by the cap%s\n",
+                "pass), %.1f reused, %.1f skipped by the cap%s\n",
                 prof_gather_ / double(period), prof_gather_streams_ / double(period), prof_gather_bytes_ / 1024.0 / double(period),
-                prof_gather_capped_ / double(period), !gather_vertex_streams_ ? " (no_gather_vertex_streams)" : "");
-    prof_gather_ = prof_gather_streams_ = prof_gather_bytes_ = prof_gather_capped_ = 0;
+                prof_gather_reused_ / double(period), prof_gather_capped_ / double(period),
+                !gather_vertex_streams_ ? " (no_gather_vertex_streams)" : "");
+    prof_gather_ = prof_gather_streams_ = prof_gather_bytes_ = prof_gather_capped_ = prof_gather_reused_ = 0;
     prof_overlay_new_bytes_ = prof_overlay_reused_bytes_ = prof_compactions_ = prof_compact_wait_us_ = prof_compact_copy_us_ = 0;
     prof_partial_ = 0;
     memset(prof_reads_, 0, sizeof prof_reads_);

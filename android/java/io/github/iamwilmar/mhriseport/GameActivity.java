@@ -194,6 +194,23 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     private CaptureButton capture;  // the floating capture button, while Debug → Capture button is on
     private WindowManager.LayoutParams captureLp;
 
+    private android.net.wifi.WifiManager.MulticastLock lanLock;
+
+    // This phone's addresses on its local networks (Wi-Fi, its hotspot, Ethernet), for the Multiplayer settings
+    static java.util.List<String> localAddresses() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        try {
+            for (java.net.NetworkInterface i : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!i.isUp() || i.isLoopback()) continue;
+                for (java.net.InetAddress a : java.util.Collections.list(i.getInetAddresses()))
+                    if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) out.add(a.getHostAddress());
+            }
+        } catch (java.net.SocketException | RuntimeException ignored) {
+            // (none to show)
+        }
+        return out;
+    }
+
     @Override
     protected void onCreate(Bundle state) {
         noteLastExit();  // (before the game starts and opens its log)
@@ -215,6 +232,18 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         pad.setPadConnected(controllerConnected() != null);
         inputs = (InputManager) getSystemService(Context.INPUT_SERVICE);
         if (inputs != null) inputs.registerInputDeviceListener(padListener, new Handler(Looper.getMainLooper()));
+        // Local Play on the same Wi-Fi: phones find each other's hubs with a broadcast (ldn.cpp), which some phones' Wi-Fi
+        // drops to save power unless an app holds this while it needs them
+        try {
+            android.net.wifi.WifiManager wifi = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wifi != null) {
+                lanLock = wifi.createMulticastLock("mhriseport-local-play");
+                lanLock.setReferenceCounted(false);
+                lanLock.acquire();
+            }
+        } catch (RuntimeException e) {
+            lanLock = null;  // (without it the search still asks the addresses typed in)
+        }
         pad.setRedrawFps(touchFps());
         luaAtLaunch = luaScripts();
         pad.setModsAvailable(luaAtLaunch);
@@ -421,6 +450,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         // NativeActivity will tear down the runtime. Let parked threads finish cleanup with audio paused.
         RuntimeLifecycle.update(false, true);
         if (inputs != null) inputs.unregisterInputDeviceListener(padListener);
+        if (lanLock != null && lanLock.isHeld()) lanLock.release();
         if (modUi != null) modUi.dispose();
         if (capture != null) {
             try {
@@ -629,7 +659,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
 
     // ---- pictures for buttons, and layout files (the system's file picker answers in onActivityResult) ----------------
 
-    private static final int PICK_IMAGE = 41, EXPORT_LAYOUT = 42, IMPORT_LAYOUT = 43, IMPORT_MOD = 44, IMPORT_CHEATS = 45, IMPORT_DRIVER = 46, IMPORT_DLL = 47;
+    private static final int PICK_IMAGE = 41, EXPORT_LAYOUT = 42, IMPORT_LAYOUT = 43, IMPORT_MOD = 44, IMPORT_CHEATS = 45, IMPORT_DRIVER = 46, IMPORT_DLL = 47, IMPORT_SHADERS = 48;
     private static final int SAVE_ZIP = 48, SAVE_FOLDER = 49, CONVERT_ZIP = 50, CONVERT_FOLDER = 51, SAVE_OUT = 52, LEARN_ZIP = 53, LEARN_FOLDER = 54;
     private Controls.Ctl imageFor;      // the control a picked image goes to
     private Runnable afterPick;         // the menu or the editor's dialog, shown again
@@ -676,6 +706,11 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         start(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_DLL);
     }
 
+    // Settings → Memory and shaders: a shader pack for the warm-up (ShaderPack)
+    void importShaders() {
+        start(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_SHADERS);
+    }
+
     private void importInto(int request, Uri uri) {
         File data = SettingsMenu.gameFolder(this);
         if (uri == null || data == null) {
@@ -691,6 +726,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
                     done = "Mod added: " + ModFiles.importArchive(getContentResolver(), uri, data);
                 }
                 else if (request == IMPORT_CHEATS) done = "Cheats added: " + ModFiles.importCheats(getContentResolver(), uri, data);
+                else if (request == IMPORT_SHADERS) done = "Shader pack added: " + ShaderPack.install(getContentResolver(), uri, data);
                 else if (request == IMPORT_DRIVER) done = "Driver added: " + Drivers.unpack(this, uri) + ". Choose it in the list to use it.";
                 else done = "Lossless.dll imported (" + Drivers.importDll(this, uri, data) + "). It's used from the next start.";
             } catch (java.io.IOException | RuntimeException e) {
@@ -856,7 +892,8 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
-        if (request == IMPORT_MOD || request == IMPORT_CHEATS || request == IMPORT_DRIVER || request == IMPORT_DLL) {
+        if (request == IMPORT_MOD || request == IMPORT_CHEATS || request == IMPORT_DRIVER || request == IMPORT_DLL
+                || request == IMPORT_SHADERS) {
             importInto(request, uri);
         } else if (request == SAVE_ZIP || request == SAVE_FOLDER || request == CONVERT_ZIP || request == CONVERT_FOLDER
                 || request == LEARN_ZIP || request == LEARN_FOLDER) {

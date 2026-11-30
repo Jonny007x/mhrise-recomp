@@ -121,10 +121,11 @@ struct Options {
     // AMD and Samsung's Xclipse). Their compilers get an early discard wrong: alpha-tested cards (foliage, smoke, the
     // edges of cliffs) came out as whole flat quads in the scene's fog colour, the big brown sheets on an Xclipse 530.
     bool demote_reorder = false;
-    // Compute of one Switch warp (32 invocations or fewer) on a GPU whose subgroups are smaller (the Mali: 16). Those
-    // shaders share data through shared memory with no barrier, because a Maxwell warp runs in lockstep; split in two
+    // Compute on a GPU whose subgroups are smaller than a Switch warp of 32 (the Mali: 16). The game's shaders share
+    // data within a warp through shared memory with no barrier, because a Maxwell warp runs in lockstep; split in two
     // subgroups, one half reads what the other hasn't written yet. With this a workgroup barrier goes in at each point
-    // of the main flow (outside any if or loop) that follows shared memory writes.
+    // of the main flow (outside any if or loop) where shared memory written before is read. Workgroups of several
+    // warps too: the forward pass's light lists (128 invocations) came out empty now and then on ARM's driver.
     bool warp_barriers = false;
     // El dispositivo tiene multiViewport (gl_ViewportIndex fuera del geometry shader). Sin él, Eden no lo escribe y el
     // driver acepta el shader (antes se daba por hecho: lo tiene el Adreno, no todas las GPU de gama baja).

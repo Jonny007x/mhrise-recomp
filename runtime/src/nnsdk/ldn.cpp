@@ -5,7 +5,9 @@
 //    through the server, which splices the player's connection to one the host opens for it. Nobody forwards a port.
 //    Hubs are listed under this port's own link protocol (kLinkProtocol), so MH Rise only ever sees MH Rise hubs.
 //  - directly: the host also listens on a TCP port (<datos>/hub_port, 0: off), and Scan asks the addresses in
-//    <datos>/hub_hosts (one host[:port] per line) for their network.
+//    <datos>/hub_hosts (one host[:port] per line) for their network, and the phones on the same Wi-Fi or hotspot, found
+//    by themselves: Scan broadcasts a probe ("MHRL", u16 link protocol, room[16]) to UDP port kDiscoveryPort on each
+//    local network, and a host with the same matchmaking key answers "MHRH", u16 its TCP port.
 // The game's packets go by UDP when that gets through, else down the same connection (the host relays them between its
 // players; see "game packets by UDP" below): socket.cpp hands every datagram for a 169.254.x.x address to
 // ldn_net::send, and the ones that arrive are delivered to the game's socket by a loopback helper (ldn_net.h).
@@ -41,6 +43,8 @@
 
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -153,6 +157,8 @@ constexpr uint16_t kLinkProtocolV1 = 0x5201, kLinkVersionV1 = 1;
 constexpr uint16_t kLinkProtocolHub = 0x52;  // 'R'
 constexpr uint32_t kErrVersion = 4;
 constexpr uint16_t kDefaultPort = 39510;
+constexpr uint16_t kDiscoveryPort = 39511;  // (UDP: phones on the same network finding each other's hubs)
+constexpr int kDiscoveryMs = 600;
 // (Not the MHGU hub servers: their owners asked for MH Rise hubs to stay off them.)
 constexpr const char* kDefaultServers[] = {"meoli.viewdns.net"};
 constexpr const char* kRetiredServer = "morerokk-mhgurecomp-ldnserver.duckdns.org";  // never used, even if listed
@@ -922,6 +928,87 @@ void host_listen(uint64_t generation) {
     }
 }
 
+// Answers the probes of phones on the same network looking for hubs (see the top): its TCP port, to the ones that
+// share its matchmaking key
+void host_discovery(uint64_t generation, uint16_t port) {
+    const int fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return;
+    const int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    sockaddr_in in{};
+    in.sin_family = AF_INET;
+    in.sin_port = htons(kDiscoveryPort);
+    if (::bind(fd, reinterpret_cast<sockaddr*>(&in), sizeof in) != 0) {
+        printf("[ldn] can't take UDP port %u (%s): phones nearby won't find this hub by themselves\n", kDiscoveryPort,
+               strerror(errno));
+        ::close(fd);
+        return;
+    }
+    const std::array<uint8_t, 16> room = room_of_key();
+    while (g_generation == generation) {
+        pollfd pf{fd, POLLIN, 0};
+        if (poll(&pf, 1, 500) != 1) continue;
+        uint8_t probe[22];
+        sockaddr_in from{};
+        socklen_t len = sizeof from;
+        const ssize_t n = ::recvfrom(fd, probe, sizeof probe, 0, reinterpret_cast<sockaddr*>(&from), &len);
+        if (n != sizeof probe || memcmp(probe, "MHRL", 4) != 0 || get16(probe + 4) != kLinkProtocol ||
+            memcmp(probe + 6, room.data(), room.size()) != 0)
+            continue;
+        uint8_t answer[6] = {'M', 'H', 'R', 'H'};
+        put16(answer + 4, port);
+        ::sendto(fd, answer, sizeof answer, 0, reinterpret_cast<sockaddr*>(&from), len);
+    }
+    ::close(fd);
+}
+
+// The hosts on the phone's own networks (Wi-Fi, its hotspot, Ethernet) that answer a probe within kDiscoveryMs
+std::vector<Endpoint> discover_lan(const std::array<uint8_t, 16>& room) {
+    std::vector<Endpoint> out;
+    const int fd = ::socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return out;
+    const int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &one, sizeof one);
+    uint8_t probe[22] = {'M', 'H', 'R', 'L'};
+    put16(probe + 4, kLinkProtocol);
+    memcpy(probe + 6, room.data(), room.size());
+    std::vector<uint32_t> targets{INADDR_BROADCAST};  // (and each network's own broadcast address: some drop the first)
+    if (ifaddrs* list = nullptr; getifaddrs(&list) == 0) {
+        for (ifaddrs* i = list; i; i = i->ifa_next)
+            if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && (i->ifa_flags & IFF_UP) && (i->ifa_flags & IFF_BROADCAST) &&
+                !(i->ifa_flags & IFF_LOOPBACK) && i->ifa_broadaddr)
+                targets.push_back(ntohl(reinterpret_cast<sockaddr_in*>(i->ifa_broadaddr)->sin_addr.s_addr));
+        freeifaddrs(list);
+    }
+    for (uint32_t t : targets) {
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = htons(kDiscoveryPort);
+        to.sin_addr.s_addr = htonl(t);
+        ::sendto(fd, probe, sizeof probe, 0, reinterpret_cast<sockaddr*>(&to), sizeof to);
+    }
+    const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(kDiscoveryMs);
+    for (;;) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+        if (left <= 0) break;
+        pollfd pf{fd, POLLIN, 0};
+        if (poll(&pf, 1, static_cast<int>(left)) != 1) break;
+        uint8_t answer[6];
+        sockaddr_in from{};
+        socklen_t len = sizeof from;
+        if (::recvfrom(fd, answer, sizeof answer, 0, reinterpret_cast<sockaddr*>(&from), &len) != sizeof answer ||
+            memcmp(answer, "MHRH", 4) != 0 || !get16(answer + 4))
+            continue;
+        char ip[INET_ADDRSTRLEN] = {};
+        inet_ntop(AF_INET, &from.sin_addr, ip, sizeof ip);
+        Endpoint e{ip, get16(answer + 4)};
+        if (std::none_of(out.begin(), out.end(), [&](const Endpoint& o) { return o.host == e.host && o.port == e.port; }))
+            out.push_back(e);
+    }
+    ::close(fd);
+    return out;
+}
+
 // ---- station ---------------------------------------------------------------------------------------------------------
 
 void station_run(std::shared_ptr<Link> link, uint64_t generation) {
@@ -1103,7 +1190,7 @@ Result scan(NetworkInfo* out, int* count, int max, const ScanFilter& filter) {
     // [0, n) kLinkProtocol, [n, 2n) kLinkProtocolV1, [2n, 3n) kLinkProtocolHub (only for a server that turned kLinkProtocol
     // away), then the direct hosts
     const size_t n_servers = servers.size();
-    std::vector<std::vector<Found>> results(3 * n_servers + hosts.size());
+    std::vector<std::vector<Found>> results(3 * n_servers + hosts.size() + 1);  // (the last: the ones found nearby)
     std::vector<std::thread> threads;
     for (size_t i = 0; i < n_servers; i++) {
         threads.emplace_back([&, i] {
@@ -1116,6 +1203,19 @@ Result scan(NetworkInfo* out, int* count, int max, const ScanFilter& filter) {
     }
     for (size_t i = 0; i < hosts.size(); i++)
         threads.emplace_back([&, i] { results[3 * n_servers + i] = query_host(hosts[i]); });
+    size_t nearby = 0;
+    threads.emplace_back([&] {
+        std::vector<Endpoint> found = discover_lan(room);
+        std::erase_if(found, [&](const Endpoint& e) {  // (the ones typed in are asked already)
+            return std::any_of(hosts.begin(), hosts.end(), [&](const Endpoint& h) { return h.host == e.host && h.port == e.port; });
+        });
+        nearby = found.size();
+        std::vector<std::thread> queries;
+        std::vector<std::vector<Found>> answers(found.size());
+        for (size_t i = 0; i < found.size(); i++) queries.emplace_back([&, i] { answers[i] = query_host(found[i]); });
+        for (auto& q : queries) q.join();
+        for (auto& a : answers) results.back().insert(results.back().end(), a.begin(), a.end());
+    });
     for (auto& t : threads) t.join();
     std::vector<Found> all;
     for (auto& r : results)
@@ -1139,7 +1239,9 @@ Result scan(NetworkInfo* out, int* count, int max, const ScanFilter& filter) {
         g_found = std::move(all);
     }
     static int logged = 0;
-    if (logged++ < 20) printf("[ldn] search: %d hubs (%zu servers, %zu direct hosts)\n", n, servers.size(), hosts.size());
+    if (logged++ < 20)
+        printf("[ldn] search: %d hubs (%zu servers, %zu direct hosts, %zu found nearby)\n", n, servers.size(), hosts.size(),
+               nearby);
     return ResultSuccess;
 }
 
@@ -1264,6 +1366,7 @@ Result create(const NetworkConfig& config_ref, const SecurityConfig& security_re
         in.sin_port = htons(port);
         if (g_listen >= 0 && ::bind(g_listen, reinterpret_cast<sockaddr*>(&in), sizeof in) == 0 && ::listen(g_listen, 8) == 0) {
             std::thread(host_listen, generation).detach();
+            std::thread(host_discovery, generation, port).detach();
         } else {
             printf("[ldn] can't listen on port %u (%s): direct joins off\n", port, strerror(errno));
             if (g_listen >= 0) ::close(g_listen), g_listen = -1;

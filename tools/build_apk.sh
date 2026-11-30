@@ -73,8 +73,14 @@ if [ -n "$PACKAGE" ]; then
     "$ROOT/android/AndroidManifest.xml" > "$MANIFEST"
   RENAME=(--rename-manifest-package "$PACKAGE")
 fi
+# VERSION=1.0.129 (the release's tag, release.yml): the app's version, and a version code that grows with it
+VERSION_ARGS=()
+if [[ "${VERSION:-}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+  CODE=$(( BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3] ))
+  VERSION_ARGS=(--version-name "$VERSION" --version-code "$CODE" --replace-version)
+fi
 "$BT/aapt2" link --manifest "$MANIFEST" -I "$JAR" -R "$STAGE/res.zip" --auto-add-overlay \
-  "${RENAME[@]}" $DEBUG_FLAG -o "$STAGE/base.apk"
+  "${RENAME[@]}" "${VERSION_ARGS[@]}" $DEBUG_FLAG -o "$STAGE/base.apk"
 (cd "$STAGE" && zip -q -r base.apk lib classes.dex assets)
 "$BT/zipalign" -f -p 4 "$STAGE/base.apk" "$STAGE/aligned.apk"
 

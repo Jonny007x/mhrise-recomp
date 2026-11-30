@@ -198,7 +198,7 @@ with adb); changing that setting in the menu moves it into the ini.
 | `env.NAME = value` | Not a switch: lines of `mhr.ini` set in the environment before the GPU driver starts (`env.TU_DEBUG = nolrz,sysmem`). Mesa's drivers read their debug settings from them: Turnip (`TU_DEBUG=nolrz,sysmem,noubwc`, `FD_DEV_FEATURES=…`) and PanVK (`PANVK_DEBUG=…`). Debug → Driver environment writes them, with quick toggles for the Turnip ones; a `driver_env.txt` from earlier builds is moved into the ini when the menu opens. Read at start-up. |
 | `no_depth_bias` | The game's depth bias (nvnCommandBufferSetPolygonOffsetClamp) was ignored before: shadow maps drawn without it make the ground shadow itself, which shows as stripes and triangles flickering on the floor, and decals fight the terrain under them. Now it reaches Vulkan as a dynamic depth bias where the game turns it on. This goes back to ignoring it. Read at start-up. |
 | `no_split_overlays` | When the game writes a GPU range that only partly overlaps one the GPU wrote before (it carves the same memory differently from frame to frame), the old one is split: the overlapping part goes into the new one and the parts outside stay as they were. Before, the old one was thrown away and its outside parts came back from the game's stale memory, and whatever was drawn from there blew up for a frame (big black triangles flashing on the Adreno 830). This goes back to throwing them away. Live. |
-| `no_warp_barriers` | On GPUs with subgroups smaller than the Switch's warp of 32 (Mali: 16), the compute shaders of a single warp get a workgroup barrier after their shared memory writes, since they count on the warp running in lockstep (without it a Mali hung while mining or attacking). This switch leaves them as before. Read when shaders are translated (start-up). |
+| `no_warp_barriers` | On GPUs with subgroups smaller than the Switch's warp of 32 (Mali: 16), compute shaders get a workgroup barrier in their main flow wherever shared memory written before is read, since they count on a warp running in lockstep (without it a Mali hung while mining or attacking, and the lights' culling left scenes and the equipment preview lit only by their glowing parts now and then). This switch leaves them out. Read when shaders are translated (start-up). |
 | `no_async_shaders` | Translates every shader where it's first used, as before, instead of translating graphics shaders missing from the cache on a background thread (meanwhile the draws that need them are skipped for a few frames). Memory and shaders → Async shaders. Live. |
 | `no_gpu_occlusion`, `gpu_occlusion` | The game's GPU occlusion culling (UseGpuOcclusionCulling) off or on. By default it's off on Mali: the test's compute shaders use the Switch's 32-lane warps, which Mali's 16-lane subgroups don't match (Eden's translator only handles larger ones), and grass and trees popped in and out with ARM's driver and PanVK alike. Off, nothing is hidden for being behind something else. Graphics → GPU occlusion culling. Live. |
 | `count_check`, `no_count_check` | On by default on drivers without `VK_KHR_draw_indirect_count` (ARM's on a Dimensity 720), each GPU-counted multi-draw is still drawn up to its maximum, but the vertex shader reads the count the game's culling wrote and drops the draws past it (`nvn/count_check.h`): it reads it as the draw runs, so nothing is copied or fixed before the pass. Removes the stretched triangles of drawing them all. `no_count_check` turns it off. Graphics → Exact draw counts (Mali). |
@@ -245,7 +245,7 @@ Settings, under **Multiplayer** in the settings panel (saved as text files in th
 |---|---|---|
 | Matchmaking key | `hub_key` | Players with the same key only see each other's hubs; empty, public. Only its SHA-256 is sent. |
 | Hub servers | `hub_servers` | One `host[:port]` per line; `#` in front keeps it in the list switched off. Missing: the default. `off`: none. |
-| Search hosts | `hub_hosts` | Other phones' `IP[:port]`, asked directly for their hub (same Wi-Fi, or a forwarded port). |
+| Search hosts | `hub_hosts` | Other phones' `IP[:port]`, asked directly for their hub (one the search doesn't find, or a forwarded port). Phones on the same Wi-Fi or hotspot find each other's hubs without it: the search broadcasts a probe to UDP port 39511, and a hub with the same matchmaking key answers. |
 | Port | `hub_port` | The port a created hub listens on for direct joins, TCP and UDP (default 39510, 0 off). |
 
 The hub servers' protocol is the one documented in MHGU for Android's `server/`; the client here is this port's own
@@ -362,8 +362,9 @@ for blood splashes turning into big patches and some collision particles drawn h
 [yun-wulian](https://github.com/yun-wulian)'s fork, [yun-wulian/mhrise-recomp](https://github.com/yun-wulian/mhrise-recomp)
 (its commits up to 2026-11-22, merged with their history). Their NVN/Vulkan resource work behind those fixes came
 with it. From their later work (to 2026-11-30): Lua hooks on methods that share one entry with a plain return, the
-touch controls refresh rate setting, the app declared as a game to Android, and the fix for draws skipped while their
-shader translates (taken here for the passes not drawn every frame, so the common case stays smooth).
+touch controls refresh rate setting, the app declared as a game to Android, the fix for draws skipped while their
+shader translates (taken here for the passes not drawn every frame, so the common case stays smooth), and the reuse of
+mixed vertex copies behind their Narwa and Buddy Plaza fix (here for this renderer's vertex gathering).
 
 Custom quests use the file format of Fexty's [Quest Loader](https://github.com/Fexty12573/RiseQuestLoader) and load
 the way it loads them (written again here on the Lua runtime, not its code).

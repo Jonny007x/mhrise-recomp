@@ -14,8 +14,10 @@ import java.util.List;
 
 // The HUD layout's editor (Settings → Display → HUD layout → Drag to edit): a dashed frame over each piece of the
 // game's interface on the screen now (the HUD, a menu's window), dragged with one finger and sized with two (or the −
-// and + at the top). Pieces come and go with what the game shows, so the village, a hunt and each menu keep a layout
-// of their own. The game follows within a second, as the renderer reads mhr.ini; the frames follow the finger at once.
+// and + at the top). The selected one has handles: a corner sizes it keeping its shape, a side changes only its width
+// (left, right) or its height (top, bottom), to undo a stretch by hand. Pieces come and go with what the game shows,
+// so the village, a hunt and each menu keep a layout of their own. The game follows within a second, as the renderer
+// reads mhr.ini; the frames follow the finger at once.
 //
 // The canvas is the game's 1920x1080 interface, laid over the game's picture on the screen: 16:9 in the middle by
 // default, or the shape Settings → Display → Aspect ratio gives it.
@@ -39,7 +41,11 @@ final class HudEditor extends View {
     private final float density;
     private List<HudLayout.Piece> pieces = new ArrayList<>();
     private HudLayout.Piece selected, discovered;  // (discovered: the same piece as the renderer reported it)
-    private float lastX, lastY, startSpan, startSize;
+    private float lastX, lastY, startSpan, startDist;
+    private int startWidth, startHeight;
+    // The handle being dragged: a corner (both sizes), a side (one of them), or none
+    private static final int NO_HANDLE = 0, CORNER = 1, SIDE_X = 2, SIDE_Y = 3;
+    private int handle = NO_HANDLE;
     private boolean pinching, touching;
     private long savedAt;
     private final Runnable refresh = new Runnable() {
@@ -113,8 +119,8 @@ final class HudEditor extends View {
     // A shape other than 16:9: the renderer narrows (or widens) the interface by this (hud_parts.h squeeze), as the
     // picture is stretched by it
     private float squeeze() {
+        if (layout.squeeze > 0) return layout.squeeze;  // (what the renderer says it does: none when the game fits it)
         if (layout.canvasWidth > 1930) return 1f;  // (the game lays the interface out at the picture's shape itself)
-        if (ini.on("hud_stretch")) return 1f;  // (stretched with the picture, as the renderer leaves it)
         float s = picture.width() / picture.height() / (16f / 9f);
         return Math.abs(s - 1f) > 0.01f ? s : 1f;
     }
@@ -145,9 +151,36 @@ final class HudEditor extends View {
             }
             frame.setColor(on ? SettingsMenu.GOLD : SettingsMenu.EDGE);
             c.drawRect(box, frame);
+            if (on) drawHandles(c, box);
         }
         frame.setPathEffect(null);
         drawToolbar(c);
+    }
+
+    // The handles' places on a frame: four corners, then the middles of the left, right, top and bottom sides
+    private static float[][] handlePoints(RectF b) {
+        return new float[][] {{b.left, b.top}, {b.right, b.top}, {b.left, b.bottom}, {b.right, b.bottom},
+                {b.left, b.centerY()}, {b.right, b.centerY()}, {b.centerX(), b.top}, {b.centerX(), b.bottom}};
+    }
+
+    private void drawHandles(Canvas c, RectF b) {
+        float r = 6 * density;
+        for (float[] h : handlePoints(b)) {
+            fill.setColor(SettingsMenu.GOLD);
+            c.drawRect(h[0] - r, h[1] - r, h[0] + r, h[1] + r, fill);
+        }
+    }
+
+    // The selected frame's handle under the finger (the corners first: on a small frame they sit close to the sides)
+    private int handleAt(float x, float y) {
+        if (selected == null) return NO_HANDLE;
+        frameOf(selected, box);
+        float reach = 22 * density;
+        float[][] points = handlePoints(box);
+        for (int i = 0; i < points.length; i++)
+            if (Math.abs(x - points[i][0]) <= reach && Math.abs(y - points[i][1]) <= reach)
+                return i < 4 ? CORNER : i < 6 ? SIDE_X : SIDE_Y;
+        return NO_HANDLE;
     }
 
     private void drawToolbar(Canvas c) {
@@ -169,7 +202,8 @@ final class HudEditor extends View {
             x += widths[i] * density + gap;
         }
         if (selected != null)
-            c.drawText(selected.dx + ", " + selected.dy + "   " + selected.size + " %", getWidth() / 2f, y + h + 22 * density, text);
+            c.drawText(selected.dx + ", " + selected.dy + "   " + selected.width + " % × " + selected.height + " %", getWidth() / 2f,
+                    y + h + 22 * density, text);
     }
 
     @Override
@@ -183,25 +217,46 @@ final class HudEditor extends View {
                         return true;
                     }
                 touching = true;
-                select(pieceAt(x, y));
+                pinching = false;
+                handle = handleAt(x, y);
+                if (handle != NO_HANDLE) {  // sized from where the finger took the handle, about the frame's middle
+                    frameOf(selected, box);
+                    startWidth = selected.width;
+                    startHeight = selected.height;
+                    startDist = handle == SIDE_X ? Math.abs(x - box.centerX())
+                              : handle == SIDE_Y ? Math.abs(y - box.centerY())
+                              : (float) Math.hypot(x - box.centerX(), y - box.centerY());
+                    if (startDist < density) handle = NO_HANDLE;
+                }
+                if (handle == NO_HANDLE) select(pieceAt(x, y));
                 lastX = x;
                 lastY = y;
-                pinching = false;
                 invalidate();
                 return true;
             }
             case MotionEvent.ACTION_POINTER_DOWN:
                 if (selected != null && e.getPointerCount() == 2) {
                     pinching = true;
+                    handle = NO_HANDLE;
                     startSpan = span(e);
-                    startSize = selected.size;
+                    startWidth = selected.width;
+                    startHeight = selected.height;
                 }
                 return true;
             case MotionEvent.ACTION_MOVE: {
                 if (selected == null) return true;
                 HudLayout.Piece p = selected;
                 if (pinching && e.getPointerCount() >= 2 && startSpan > 0) {
-                    p.size = clamp(Math.round(startSize * span(e) / startSpan), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE);
+                    p.resize(span(e) / startSpan, startWidth, startHeight);
+                } else if (handle != NO_HANDLE) {
+                    frameOf(p, box);
+                    float x = e.getX(), y = e.getY();
+                    if (handle == SIDE_X)
+                        p.width = clamp(Math.round(startWidth * Math.abs(x - box.centerX()) / startDist), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE);
+                    else if (handle == SIDE_Y)
+                        p.height = clamp(Math.round(startHeight * Math.abs(y - box.centerY()) / startDist), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE);
+                    else
+                        p.resize((float) Math.hypot(x - box.centerX(), y - box.centerY()) / startDist, startWidth, startHeight);
                 } else if (!pinching) {
                     p.dx = clamp(p.dx + Math.round((e.getX() - lastX) * squeeze() / sx()), -3840, 3840);
                     p.dy = clamp(p.dy + Math.round((e.getY() - lastY) / sy()), -1080, 1080);
@@ -216,6 +271,7 @@ final class HudEditor extends View {
             case MotionEvent.ACTION_CANCEL:
                 if (selected != null) save();
                 touching = pinching = false;
+                handle = NO_HANDLE;
                 return true;
             default:
                 return true;
@@ -239,8 +295,8 @@ final class HudEditor extends View {
             return;
         }
         if (selected == null) return;
-        if (button == 0) selected.size = clamp(selected.size - 5, HudLayout.MIN_SIZE, HudLayout.MAX_SIZE);
-        else if (button == 1) selected.size = clamp(selected.size + 5, HudLayout.MIN_SIZE, HudLayout.MAX_SIZE);
+        if (button == 0 || button == 1)  // 5 % of the width each press, the height along with it
+            selected.resize((selected.width + (button == 0 ? -5f : 5f)) / selected.width, selected.width, selected.height);
         if (button == 2) layout.reset(selected);
         else save();
         invalidate();

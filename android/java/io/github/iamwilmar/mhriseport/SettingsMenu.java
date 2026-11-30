@@ -265,12 +265,6 @@ final class SettingsMenu {
                         + "(until then the picture is widened from 16:9 in the village and quests).", "默认 16:9，长屏两侧留黑。其他选项按该比例绘制游戏：21:9 或铺满屏幕可看到更宽的视野，HUD 与菜单保持原有比例并贴靠各自一侧。立即生效（更宽的视野在村庄或任务中生效）。"),
                 new String[] {tr("Default (16:9)", "默认（16:9）"), tr("Force 4:3", "强制 4:3"), tr("Force 21:9", "强制 21:9"), tr("Force 16:10", "强制 16:10"), tr("Stretch to screen", "铺满屏幕")},
                 new String[] {null, "aspect_4_3", "aspect_21_9", "aspect_16_10", "aspect_stretch"});
-        exclusive(tr("HUD shape", "HUD 形状"),
-                tr("How the HUD and menus look with 21:9, 16:10 or Stretch to screen. Original: their own proportions, "
-                        + "in the middle of the picture. Stretched: widened with the picture, out to its edges. Changes at once.",
-                        "使用 21:9、16:10 或铺满屏幕时 HUD 与菜单的样子。原始比例：保持原有比例，位于画面中央。拉伸：随画面一起拉宽至边缘。立即生效。"),
-                new String[] {tr("Original", "原始比例"), tr("Stretched", "拉伸")},
-                new String[] {null, "hud_stretch"});
         flag(tr("Expand into the cutout", "使用摄像头挖孔区域"),
                 tr("Use the strip beside the camera cutout too, as in Eden and Azahar. Off: Android keeps the picture clear "
                         + "of it. With a wider aspect ratio or Stretch, On shows the picture right to the edge. Takes "
@@ -666,10 +660,49 @@ final class SettingsMenu {
                 tr("A shader the game hasn't used before is translated in the background, and what needs it shows a moment "
                         + "late the first time. Off: the game stops until it's translated (a short freeze).", "后台翻译首次出现的着色器，对应物体可能稍晚显示。关闭后游戏会等待翻译完成。"),
                 "no_async_shaders", true);
+        shaderPack();
         flag(tr("Pipelines on one thread", "单线程管线编译"),
                 tr("No background threads or warm-up: more stutter, but some drivers crash building several at once "
                         + "(PowerVR is like that by itself). Takes effect on the next start.", "关闭后台编译及预热，可能增加卡顿，适用于并行编译会崩溃的驱动。PowerVR 默认启用。下次启动生效。"),
                 "single_thread_pipelines", false);
+    }
+
+    // The shader pack (ShaderPack): the game's compute shaders translated ahead in the background, so the first time a
+    // hunt needs one it is read from the cache instead of freezing the game while it's translated
+    private void shaderPack() {
+        File data = gameFolder(activity);
+        if (data == null) return;
+        ShaderPack.Info pack = ShaderPack.installed(data);
+        if (pack != null) {
+            long done = Math.min(ShaderPack.done(data), pack.warm);
+            note(tr("Shader pack: ", "着色器包：") + ShaderPack.describe(pack)
+                    + (done >= pack.warm ? tr("; all built.", "；已全部编译。")
+                                         : tr("; ", "；") + done + tr(" built so far.", " 个已编译。")));
+        } else {
+            note(tr("No shader pack. With one, the game's compute shaders are translated ahead in the background (from a "
+                            + "minute after the start), so the first big effects of a hunt don't freeze the game. Make it from "
+                            + "your own game files with tools/rise_shader_pack.py.",
+                    "尚无着色器包。添加后会在后台提前翻译游戏的计算着色器（启动约一分钟后开始），狩猎中首次出现的大型特效不再卡顿。可用 tools/rise_shader_pack.py 从你自己的游戏文件生成。"));
+        }
+        action(tr("Add a shader pack (.pack or .zip)", "添加着色器包（.pack 或 .zip）"),
+                tr("Pick a rise_shaders.pack made from the game's files (or a zip with it). It replaces the one there; what "
+                        + "was already built stays.", "选择由游戏文件生成的 rise_shaders.pack（或包含它的 zip）。会替换现有的包，已编译的内容保留。"),
+                () -> {
+                    dialog.dismiss();
+                    activity.importShaders();
+                });
+        if (pack == null) return;
+        flag(tr("Shader pack warm-up", "着色器包预热"),
+                tr("Translates the pack's shaders in the background, on the slow cores and only with memory to spare. Off "
+                        + "pauses it. Applies at once.", "在小核后台翻译包内着色器，仅在内存充足时进行。关闭即暂停。立即生效。"),
+                "no_shader_warmup", true);
+        action(tr("Remove the shader pack", "移除着色器包"),
+                tr("Deletes rise_shaders.pack. What it built stays in the SPIR-V cache.", "删除 rise_shaders.pack。已编译的内容仍保留在 SPIR-V 缓存中。"),
+                () -> {
+                    ShaderPack.remove(data);
+                    dialog.dismiss();
+                    new SettingsMenu(activity, cfg).show();
+                });
     }
 
     // Local Play over the internet (runtime/src/nnsdk/ldn.cpp): hubs created in the game's Local Play are listed on the
@@ -765,6 +798,10 @@ final class SettingsMenu {
                 });
 
         header(tr("Direct connections", "直接连接"));
+        List<String> here = GameActivity.localAddresses();
+        note(tr("On the same Wi-Fi or hotspot, phones find each other's hubs by themselves (with the same matchmaking key). "
+                        + "If one doesn't show up, add the other phone's address below.", "在同一 Wi-Fi 或热点下，手机会自动找到彼此的集会区域（需相同匹配密钥）。若找不到，请在下方添加另一台手机的地址。")
+                + (here.isEmpty() ? "" : tr(" This phone: ", " 本机地址：") + String.join(", ", here)));
         List<String> hosts = lines("hub_hosts");
         for (int i = 0; i < hosts.size(); i++) {
             final int k = i;
@@ -775,8 +812,8 @@ final class SettingsMenu {
                 build();
             }, false);
         }
-        action(tr("Add search host", "添加搜索主机"), tr("Another phone's address (IP, or IP:port) to look for its hub directly, on the same "
-                + "Wi-Fi or with its port forwarded.", "输入另一台设备的 IP 或 IP:端口以搜索其集会区域。两台设备需在同一 Wi-Fi 下，或已配置端口转发。"), () -> ask(tr("Add search host", "添加搜索主机"), tr("IP or IP:port", "IP 或 IP:端口"), "", 128, text -> {
+        action(tr("Add search host", "添加搜索主机"), tr("Another phone's address (IP, or IP:port) to look for its hub directly: one the "
+                + "search doesn't find by itself, or one elsewhere with its port forwarded.", "输入另一台设备的 IP 或 IP:端口以直接搜索其集会区域：用于自动搜索找不到的设备，或已配置端口转发的远程设备。"), () -> ask(tr("Add search host", "添加搜索主机"), tr("IP or IP:port", "IP 或 IP:端口"), "", 128, text -> {
                     if (text.isEmpty()) return;
                     List<String> l = lines("hub_hosts");
                     if (!l.contains(text)) l.add(text);
@@ -986,10 +1023,10 @@ final class SettingsMenu {
                     new String[] {tr("Auto", "自动"), tr("On", "开"), tr("Off", "关")}, new String[] {null, "count_check", "no_count_check"});
         if (gpu.mali())
             exclusive(tr("Subgroups under 32", "小于 32 的子组"),
-                    tr("Subgroup operations on GPUs whose subgroups are under 32 (Mali: 16). Auto: on with PanVK and with "
-                            + "ARM's driver on GPUs without draw-indirect-count (Dimensity 720), where the ground goes "
-                            + "missing without them; off with newer ARM drivers, where they stalled the GPU. Quad swaps for the game's derivatives stay on "
-                            + "either way.", "在小于 32 通道的子组上使用子组操作。自动模式对 PanVK 及缺少 draw-indirect-count 的 ARM 驱动启用，以避免地面消失；新版 ARM 驱动上关闭以防 GPU 停滞。计算导数用的四元组交换始终启用。") + next,
+                    tr("Subgroup operations on GPUs whose subgroups are under 32 (Mali: 16). Auto: on with PanVK; off with "
+                            + "ARM's drivers, where they stalled the GPU on newer ones and left scenes unlit on older ones "
+                            + "(Dimensity 720), which only get them back with GPU occlusion culling turned on. Quad swaps for "
+                            + "the game's derivatives stay on either way.", "在小于 32 通道的子组上使用子组操作。自动模式对 PanVK 启用；ARM 驱动上关闭（新版会导致 GPU 停滞，旧版如天玑 720 会导致场景缺少光照），旧版仅在开启 GPU 遮挡剔除时启用。计算导数用的四元组交换始终启用。") + next,
                     new String[] {tr("Auto", "自动"), tr("On", "开"), tr("Off", "关")}, new String[] {null, "short_subgroups", "no_short_subgroups"});
         header(tr("Driver workarounds", "驱动兼容选项"));
         if (gpu.adreno()) {

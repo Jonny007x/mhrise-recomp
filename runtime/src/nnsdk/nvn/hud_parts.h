@@ -74,7 +74,7 @@ inline Box element_box(const float* m, float lx0, float ly0, float lx1, float ly
 struct Piece {
     Box box;  // where it is by default
     std::vector<Place> anchors;
-    float dx = 0, dy = 0, scale = 1;
+    float dx = 0, dy = 0, scale_x = 1, scale_y = 1;  // (each axis on its own: a piece can be made narrower only)
     bool on_screen = false, seen = false;  // (its anchors drawn in the last frame / this one so far)
 
     bool owns_anchor(Place p) const {
@@ -84,12 +84,13 @@ struct Piece {
     }
 };
 
-// Sized about the piece's middle, then offset (m: the element's matrix)
+// Sized about the piece's middle, on the screen's axes, then offset (m: the element's matrix)
 inline void place(float* m, const Piece& p) {
     const float cx = (p.box.x0 + p.box.x1) / 2, cy = (p.box.y0 + p.box.y1) / 2;
-    for (int k : {0, 1, 2, 4, 5, 6}) m[k] *= p.scale;
-    m[12] = cx + (m[12] - cx) * p.scale + p.dx;
-    m[13] = cy + (m[13] - cy) * p.scale + p.dy;
+    m[0] *= p.scale_x, m[4] *= p.scale_x, m[2] *= p.scale_x;
+    m[1] *= p.scale_y, m[5] *= p.scale_y, m[6] *= p.scale_y;
+    m[12] = cx + (m[12] - cx) * p.scale_x + p.dx;
+    m[13] = cy + (m[13] - cy) * p.scale_y + p.dy;
 }
 
 inline bool on_canvas(const Box& b) { return !b.empty() && b.x1 >= 0 && b.x0 <= 1920 && b.y1 >= 0 && b.y0 <= 1080; }
@@ -143,13 +144,16 @@ inline std::vector<Piece> group(const std::vector<Element>& elements) {
     return pieces;  // (the runs inside another keep no frame: they move with it, by its box)
 }
 
-// mhr.ini hud_piece.N = "x0,y0,x1,y1,dx,dy,size|ax:ay ax:ay ..." (size in percent)
+// mhr.ini hud_piece.N = "x0,y0,x1,y1,dx,dy,width[,height]|ax:ay ax:ay ..." (sizes in percent; no height: the width's)
 inline bool parse_piece(const std::string& text, Piece* out) {
     Piece p;
-    float size = 100;
-    if (sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f", &p.box.x0, &p.box.y0, &p.box.x1, &p.box.y1, &p.dx, &p.dy, &size) != 7)
-        return false;
-    p.scale = std::clamp(size, 30.0f, 300.0f) / 100.0f;
+    float width = 100, height = -1;
+    const int read = sscanf(text.c_str(), "%f,%f,%f,%f,%f,%f,%f,%f", &p.box.x0, &p.box.y0, &p.box.x1, &p.box.y1, &p.dx,
+                            &p.dy, &width, &height);
+    if (read < 7) return false;
+    if (read < 8) height = width;
+    p.scale_x = std::clamp(width, 30.0f, 300.0f) / 100.0f;
+    p.scale_y = std::clamp(height, 30.0f, 300.0f) / 100.0f;
     p.dx = std::clamp(p.dx, -3840.0f, 3840.0f);  // (out into a wide screen's extra width too)
     p.dy = std::clamp(p.dy, -1080.0f, 1080.0f);
     const size_t bar = text.find('|');
