@@ -47,11 +47,11 @@ final class HudEditor extends View {
         }
     };
 
-    HudEditor(Context context, Ini ini, boolean chinese, Host host) {
+    HudEditor(Context context, Ini ini, java.io.File folder, boolean chinese, Host host) {
         super(context);
         this.host = host;
         this.ini = ini;
-        this.layout = new HudLayout(ini, SettingsMenu.gameFolder(context));
+        this.layout = new HudLayout(ini, folder);
         layout.setEnabled(true);  // (editing it means wanting it)
         layout.setEditing(true);
         toolbar = chinese ? new String[] {"−", "+", "重置", "全部重置", "完成"} : new String[] {"−", "+", "Reset", "Reset all", "Done"};
