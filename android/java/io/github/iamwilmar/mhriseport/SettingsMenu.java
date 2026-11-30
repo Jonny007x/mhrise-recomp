@@ -261,8 +261,8 @@ final class SettingsMenu {
         exclusive(tr("Aspect ratio", "宽高比"),
                 tr("The shape of the picture on your screen. 16:9 is the game's own, with black bars at the sides on a long "
                         + "phone. The others draw the game at that shape: 21:9 or Stretch on a long phone shows more of the world "
-                        + "at the sides, and the HUD and menus keep their own shape, each at its side of the screen. Applies at once "
-                        + "(the wider view from the village or a quest on).", "默认 16:9，长屏两侧留黑。其他选项按该比例绘制游戏：21:9 或铺满屏幕可看到更宽的视野，HUD 与菜单保持原有比例并贴靠各自一侧。立即生效（更宽的视野在村庄或任务中生效）。"),
+                        + "at the sides, with the HUD and menus at their own shape. The game renders at the new shape from its next start "
+                        + "(until then the picture is widened from 16:9 in the village and quests).", "默认 16:9，长屏两侧留黑。其他选项按该比例绘制游戏：21:9 或铺满屏幕可看到更宽的视野，HUD 与菜单保持原有比例并贴靠各自一侧。立即生效（更宽的视野在村庄或任务中生效）。"),
                 new String[] {tr("Default (16:9)", "默认（16:9）"), tr("Force 4:3", "强制 4:3"), tr("Force 21:9", "强制 21:9"), tr("Force 16:10", "强制 16:10"), tr("Stretch to screen", "铺满屏幕")},
                 new String[] {null, "aspect_4_3", "aspect_21_9", "aspect_16_10", "aspect_stretch"});
         flag(tr("Expand into the cutout", "使用摄像头挖孔区域"),

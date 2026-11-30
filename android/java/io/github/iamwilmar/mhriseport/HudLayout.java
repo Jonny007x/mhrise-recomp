@@ -47,7 +47,7 @@ final class HudLayout {
 
     private final Ini ini;
     private final File folder;
-    float canvasWidth = 1920;  // the interface's canvas, as the renderer last said (wider when the game docks it wide)
+    float canvasWidth = 1920;  // the interface's canvas, as the renderer last said: wider when the game lays it out wide
 
     HudLayout(Ini ini, File folder) {
         this.ini = ini;
@@ -80,7 +80,7 @@ final class HudLayout {
                     try {
                         canvasWidth = Float.parseFloat(line.substring(7).trim());
                     } catch (NumberFormatException ignored) {
-                        // (an old file: 1920)
+                        // (keep the last one)
                     }
                     continue;
                 }

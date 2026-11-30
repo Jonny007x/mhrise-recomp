@@ -113,7 +113,7 @@ final class HudEditor extends View {
     // A shape other than 16:9: the renderer narrows (or widens) the interface by this (hud_parts.h squeeze), as the
     // picture is stretched by it
     private float squeeze() {
-        if (layout.canvasWidth > 1930) return 1f;  // (the game laid the interface out at the picture's shape itself)
+        if (layout.canvasWidth > 1930) return 1f;  // (the game lays the interface out at the picture's shape itself)
         float s = picture.width() / picture.height() / (16f / 9f);
         return Math.abs(s - 1f) > 0.01f ? s : 1f;
     }
@@ -123,7 +123,7 @@ final class HudEditor extends View {
         float s = squeeze();
         if (s != 1f) {  // (about the middle, as the renderer does: a backdrop keeps the stretch)
             boolean backdrop = p.x1 - p.x0 >= 1600;
-            if (!backdrop) {
+            if (!backdrop) {  // (b is in the 1920 canvas here: wider canvases aren't narrowed)
                 b[0] = 960 + (b[0] - 960) / s;
                 b[2] = 960 + (b[2] - 960) / s;
             }

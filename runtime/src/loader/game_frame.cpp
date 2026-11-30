@@ -39,18 +39,8 @@ struct Camera {
     uint32_t get_fov = 0, set_fov = 0;
     float base_fov = 0, our_fov = 0;           // the game's field of view, and the one we last set
     float (*picture_aspect)() = nullptr;       // libnnsdk's: the shape the picture is shown at
+    float (*output_aspect)() = nullptr;        // and the shape of the game's own frame
 } g_camera;
-
-// The interface: every GUI root view told the screen is the picture's shape, so the game docks its elements by their own
-// anchors (to the edges, the middle) and draws names and bubbles over what they belong to. The renderer leaves draws laid
-// out wider alone (hud_parts.h).
-struct Interface {
-    bool tried = false, ok = false, applied = false;
-    uint32_t manager = 0, behaviour = 0, dictionary = 0, list = 0, size_type = 0;
-    uint32_t get_instance = 0, set_screen_size = 0;
-    int64_t table_at = 0, count_at = 0, entries_at = 0, items_at = 0, view_at = 0, entry_value_at = 0;
-    uint32_t entry_size = 0, size_bytes = 0;
-} g_gui;
 
 uint32_t g_get_projection = 0;  // via.Camera.get_ProjectionMatrix, for the log
 unsigned g_frames = 0;
@@ -117,10 +107,11 @@ void resolve_camera() {
     g_camera.tried = true;
     try {
         g_camera.picture_aspect = reinterpret_cast<float (*)()>(nnsdk_symbol("nnsdk_picture_aspect"));
+        g_camera.output_aspect = reinterpret_cast<float (*)()>(nnsdk_symbol("nnsdk_output_aspect"));
         const uint32_t camera = g_tdb->find("via.Camera");
         g_camera.single = g_tdb->find("System.Single");
         g_camera.set_aspect = camera ? g_tdb->lookup_method(camera, "set_AspectRatio", 1) : 0;
-        if (!g_camera.picture_aspect || !g_camera.set_aspect || !g_camera.single)
+        if (!g_camera.picture_aspect || !g_camera.output_aspect || !g_camera.set_aspect || !g_camera.single)
             throw std::runtime_error("no via.Camera.set_AspectRatio");
         g_get_projection = g_tdb->lookup_method(camera, "get_ProjectionMatrix", 0);
         g_camera.get_fov = g_tdb->lookup_method(camera, "get_FOV", 0);
@@ -132,107 +123,6 @@ void resolve_camera() {
         printf("[wide] via.Camera.set_AspectRatio found\n");
     } catch (const std::exception& e) {
         printf("[wide] the camera's shape stays the game's: %s\n", e.what());
-    }
-}
-
-// The TDB type of a managed object (0: not one of the TDB's)
-uint32_t type_of(uintptr_t object) {
-    const uintptr_t info = object ? *reinterpret_cast<const uintptr_t*>(object) : 0;
-    if (!info) return 0;
-    const uintptr_t type = *reinterpret_cast<const uintptr_t*>(info);
-    const uintptr_t first = reinterpret_cast<uintptr_t>(g_tdb->types.data());
-    if (type < first || type - first >= g_tdb->types.size() || (type - first) % 72) return 0;
-    return static_cast<uint32_t>((type - first) / 72);
-}
-
-bool is_a(uintptr_t object, uint32_t expected) {
-    for (uint32_t id = type_of(object); id; id = g_tdb->parent(id))
-        if (id == expected) return true;
-    return false;
-}
-
-bool field_offset(uint32_t type, const char* name, int64_t* at) {
-    const int64_t index = type ? g_tdb->lookup_field(type, name) : -1;
-    if (index < 0) return false;
-    const uint32_t owner = rise::read<uint32_t>(g_tdb->fields, 8ull * index) & rise::id_mask;
-    *at = g_tdb->field_offset_from_base(g_tdb->field(index, owner));
-    return true;
-}
-
-uintptr_t pointer_at(uintptr_t base, int64_t offset) { return *reinterpret_cast<const uintptr_t*>(base + offset); }
-
-// A boxed value of `type` with these bytes
-uintptr_t box(uintptr_t context, uint32_t type, const void* bytes, size_t length) {
-    using Allocate = uintptr_t (*)(uintptr_t, const uint8_t*, int);
-    const uintptr_t object = reinterpret_cast<Allocate>(g_main->addr(rise::build::kAllocate))(
-        context, g_tdb->types.data() + 72ull * type, 0);
-    const uintptr_t payload = box_payload(object);
-    if (!payload) return 0;
-    memcpy(reinterpret_cast<void*>(payload), bytes, length);
-    return object;
-}
-
-void resolve_interface() {
-    g_gui.tried = true;
-    rise::Tdb& db = *g_tdb;
-    g_gui.manager = db.find("snow.gui.GuiManager");
-    g_gui.behaviour = db.find("snow.gui.GuiRootBaseBehavior");
-    g_gui.dictionary = db.find(
-        "System.Collections.Generic.Dictionary`2<System.Type,System.Collections.Generic.List`1<snow.gui.GuiRootBaseBehavior>>");
-    g_gui.list = db.find("System.Collections.Generic.List`1<snow.gui.GuiRootBaseBehavior>");
-    const uint32_t entry = db.find(
-        "System.Collections.Generic.Dictionary`2.Entry<System.Type,System.Collections.Generic.List`1<snow.gui.GuiRootBaseBehavior>>");
-    const uint32_t view = db.find("via.gui.View");
-    if (!g_gui.manager || !g_gui.behaviour || !g_gui.dictionary || !g_gui.list || !entry || !view) {
-        printf("[wide] the interface's types aren't there: it is narrowed back instead\n");
-        return;
-    }
-    g_gui.get_instance = db.lookup_method(g_gui.manager, "get_Instance", 0);
-    g_gui.set_screen_size = db.lookup_method(view, "set_ScreenSize", 1);
-    if (g_gui.set_screen_size) {
-        g_gui.size_type = db.parameter_type(db.signature_offset(g_gui.set_screen_size), 1);
-        g_gui.size_bytes = rise::read<uint32_t>(db.impl(72ull * g_gui.size_type), 8);
-    }
-    const int64_t value_index = db.lookup_field(entry, "value");
-    if (value_index >= 0) {
-        g_gui.entry_value_at = db.field(value_index, rise::read<uint32_t>(db.fields, 8ull * value_index) & rise::id_mask).offset;
-        g_gui.entry_size = rise::read<uint32_t>(db.impl(72ull * entry), 8);
-    }
-    g_gui.ok = g_gui.get_instance && g_gui.set_screen_size && g_gui.size_bytes == 8 && value_index >= 0 &&
-               g_gui.entry_size >= g_gui.entry_value_at + 8 && g_gui.entry_size <= 64 &&
-               field_offset(g_gui.manager, "_guiSystemBehaviorTbl", &g_gui.table_at) &&
-               field_offset(g_gui.dictionary, "_count", &g_gui.count_at) &&
-               field_offset(g_gui.dictionary, "_entries", &g_gui.entries_at) &&
-               field_offset(g_gui.list, "mItems", &g_gui.items_at) && field_offset(g_gui.behaviour, "view_root", &g_gui.view_at);
-    printf(g_gui.ok ? "[wide] the interface docks to the picture's shape\n"
-                    : "[wide] the interface's views can't be resized: it is narrowed back instead\n");
-}
-
-// Every GUI root view at `width` x 1080
-void size_interface(uintptr_t context, float width) {
-    if (!g_gui.tried) resolve_interface();
-    if (!g_gui.ok) return;
-    uintptr_t manager = 0;
-    if (!invoke(context, g_gui.get_instance, 0, nullptr, 0, &manager) || !is_a(manager, g_gui.manager)) return;
-    const uintptr_t table = pointer_at(manager, g_gui.table_at);
-    if (!is_a(table, g_gui.dictionary)) return;
-    const int32_t count = *reinterpret_cast<const int32_t*>(table + g_gui.count_at);
-    const uintptr_t entries = pointer_at(table, g_gui.entries_at);
-    if (!entries || count < 0 || count > 512 || *reinterpret_cast<const int32_t*>(entries + 0x1c) < count) return;
-    const float size[2] = {width, 1080.0f};
-    const uintptr_t boxed = box(context, g_gui.size_type, size, sizeof size);
-    if (!boxed) return;
-    for (int i = 0; i < count; i++) {
-        const uintptr_t list = pointer_at(entries + 0x20 + static_cast<uintptr_t>(i) * g_gui.entry_size, g_gui.entry_value_at);
-        if (!is_a(list, g_gui.list)) continue;
-        const uintptr_t items = pointer_at(list, g_gui.items_at);
-        const int32_t n = items ? *reinterpret_cast<const int32_t*>(items + 0x1c) : 0;
-        for (int k = 0; k < n && k < 16; k++) {
-            const uintptr_t behaviour = pointer_at(items, 0x20 + 8 * k);
-            if (!is_a(behaviour, g_gui.behaviour)) continue;
-            const uintptr_t view = pointer_at(behaviour, g_gui.view_at);
-            if (view) invoke(context, g_gui.set_screen_size, view, &boxed, 1);
-        }
     }
 }
 
@@ -273,17 +163,20 @@ void widen_fov(uintptr_t context, uintptr_t camera, float factor) {
 void update_camera(uintptr_t context) {
     if (!g_camera.tried) resolve_camera();
     if (!g_camera.ok) return;
+    // The game renders at the picture's shape itself when it took the aspect ratio as its screen (nnsdk/oe.cpp): then
+    // its frame isn't stretched and its camera is its own. Only a 16:9 frame stretched wider needs the camera's shape.
     const float shape = g_camera.picture_aspect();
-    const bool wide = shape > 0.5f && shape < 6.0f && std::fabs(shape / kGameAspect - 1.0f) > 0.01f;
+    const float stretch = shape / g_camera.output_aspect();
+    const bool wide = shape > 0.5f && shape < 6.0f && std::fabs(stretch - 1.0f) > 0.01f;
     if (!wide && !g_camera.applied) {
-        if (g_frames++ % 300 == 0 && g_get_projection) {  // (the 16:9 reference for the log)
-            using Get = uintptr_t (*)(uintptr_t, uintptr_t);
-            const uintptr_t slot = *reinterpret_cast<const uintptr_t*>(g_main->addr(rise::build::kSceneSlot));
-            const uintptr_t scene = slot ? *reinterpret_cast<const uintptr_t*>(slot) : 0;
-            const uintptr_t view = scene ? reinterpret_cast<Get>(g_camera.main_view)(context, scene) : 0;
-            const uintptr_t camera = view ? reinterpret_cast<Get>(g_camera.view_camera)(context, view) : 0;
-            if (camera) g_frames = 0, log_projection(context, camera, shape);
-        }
+        if (std::fabs(shape / kGameAspect - 1.0f) <= 0.01f && g_frames++ % 300 != 0) return;  // (16:9: now and then)
+        if (std::fabs(shape / kGameAspect - 1.0f) > 0.01f && ++g_frames % 300 != 1) return;
+        using Get = uintptr_t (*)(uintptr_t, uintptr_t);
+        const uintptr_t slot = *reinterpret_cast<const uintptr_t*>(g_main->addr(rise::build::kSceneSlot));
+        const uintptr_t scene = slot ? *reinterpret_cast<const uintptr_t*>(slot) : 0;
+        const uintptr_t view = scene ? reinterpret_cast<Get>(g_camera.main_view)(context, scene) : 0;
+        const uintptr_t camera = view ? reinterpret_cast<Get>(g_camera.view_camera)(context, view) : 0;
+        if (camera) g_frames = 0, log_projection(context, camera, shape);
         return;
     }
     using Get = uintptr_t (*)(uintptr_t, uintptr_t);
@@ -303,8 +196,7 @@ void update_camera(uintptr_t context) {
         if (!told) printf("[wide] the camera's set_AspectRatio failed (%s)\n", boxed ? "the game threw" : "no box"), told = true;
         return;
     }
-    widen_fov(context, camera, wide ? shape / kGameAspect : 1.0f);
-    size_interface(context, wide ? 1080.0f * shape : 1920.0f);
+    widen_fov(context, camera, wide ? stretch : 1.0f);
     if (wide) log_projection(context, camera, shape);
     if (g_camera.applied != wide) printf("[wide] camera at %.3f, field of view %.2f (the game's %.2f)\n", aspect, g_camera.our_fov, g_camera.base_fov);
     g_camera.applied = wide;
