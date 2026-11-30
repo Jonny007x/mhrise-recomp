@@ -230,6 +230,59 @@ void test_spirv(const std::string& dir) {
         CHECK(c.find(kb, got) && same(b, got) && c.stats().loaded == 2);
     }
     {
+        // A broken payload in the middle: a miss for it alone (only the index is read at the start, the sum when it's
+        // asked for), and its new translation is written again and found the next time
+        const size_t at = 32 + 32 + 8;  // inside the first record's payload
+        FILE* f = std::fopen(path.c_str(), "r+b");
+        std::fseek(f, static_cast<long>(at), SEEK_SET);
+        const int old = std::fgetc(f);
+        std::fseek(f, static_cast<long>(at), SEEK_SET);
+        std::fputc(old ^ 0xFF, f);
+        std::fclose(f);
+        sc::Cache c;
+        c.open(path, 0x1234);
+        CHECK(c.wait_loaded(2000ms));
+        nvnshader::Translated got;
+        CHECK(!c.find(ka, got) && c.find(kb, got) && same(b, got));
+        c.insert(ka, a);
+        c.wait_idle();
+        CHECK(c.find(ka, got) && same(a, got));
+    }
+    {
+        sc::Cache c;
+        c.open(path, 0x1234);
+        CHECK(c.wait_loaded(2000ms));
+        nvnshader::Translated got;
+        CHECK(c.find(ka, got) && same(a, got) && c.find(kb, got) && same(b, got));
+    }
+    {
+        // Many: more than the index's read window holds (1 MB of headers and payloads), found after a new start
+        const std::string many = dir + "/spirv_many.bin";
+        unlink(many.c_str());
+        std::vector<sc::Key> keys;
+        {
+            sc::Cache c;
+            c.open(many, 0x1234);
+            CHECK(c.wait_loaded(2000ms));
+            for (uint32_t k = 0; k < 3000; k++) {
+                sc::Hasher h;
+                h.u32(k);
+                keys.push_back(h.key());
+                c.insert(keys.back(), sample(static_cast<int>(k % 7), k % 2 == 0));
+            }
+            c.wait_idle();
+        }
+        sc::Cache c;
+        c.open(many, 0x1234);
+        CHECK(c.wait_loaded(5000ms));
+        CHECK(c.stats().loaded == 3000 && !c.stats().cut);
+        nvnshader::Translated got;
+        bool all = true;
+        for (uint32_t k = 0; k < 3000; k += 97) all = all && c.find(keys[k], got) && same(got, sample(static_cast<int>(k % 7), k % 2 == 0));
+        CHECK(all);
+        unlink(many.c_str());
+    }
+    {
         sc::Cache c;  // otro traductor: se vacía
         c.open(path, 0x9999);
         CHECK(c.wait_loaded(2000ms));

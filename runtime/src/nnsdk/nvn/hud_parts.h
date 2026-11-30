@@ -107,14 +107,19 @@ constexpr float kTextKind = 30.0f;  // (the float after the matrix: the kind of 
 inline float squeeze_anchor(float kind, Place place) { return kind == kTextKind ? place.x : 960.0f; }
 
 // A backdrop (a loading screen's picture, a menu's full-screen background) is as wide as the screen: it is meant to
-// fill it, so it keeps the stretch
+// fill it, so it keeps the stretch. A wide one that doesn't reach both edges (a menu's highlight bar, cut to its window
+// by the window) keeps its width but goes where the rest of its window goes (shift): narrowed, the bar ended short; left
+// where it was, it stuck out of the window's left side on a stretched picture.
 constexpr float kBackdropWidth = 1600.0f;
+constexpr float kScreenEdge = 40.0f;  // (how close to each edge "the whole width" is)
 
 inline void squeeze(float* m, float anchor_x, float squeeze) {
     m[0] /= squeeze;
     m[4] /= squeeze;
     m[12] = anchor_x + (m[12] - anchor_x) / squeeze;
 }
+
+inline void shift(float* m, float anchor_x, float squeeze) { m[12] = anchor_x + (m[12] - anchor_x) / squeeze; }
 
 // The frame's elements, in the order they were drawn, grouped into pieces (see above)
 inline std::vector<Piece> group(const std::vector<Element>& elements) {

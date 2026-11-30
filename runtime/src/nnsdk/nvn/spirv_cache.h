@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// Caché de las traducciones Maxwell → SPIR-V, en memoria y en la SD (<datos>/spirv.bin).
+// Caché de las traducciones Maxwell → SPIR-V, en la SD (<datos>/spirv.bin).
 //
 // El juego crea varios programas con el mismo código (MH Rise: 1200 traducciones de 246 huellas por partida, 1800 de
 // 348 tras un cambio de shaders) y cada una costaba 2,2 ms en NvnSubmit, con el frame parado: 2,6-4,2 s de tirones por
@@ -11,6 +11,11 @@
 // traductor (Eden ya parcheado + el puente nvn_shader + sirit, ver runtime/recompiler/CMakeLists.txt): si no coincide
 // se vacía. Se añade al final, desde otro hilo y sin fsync: un registro a medias (el proceso murió escribiendo) se
 // descarta al leer, con todo lo que vaya detrás.
+//
+// Only the index stays in memory (each record's key, place and size); a translation is read from the file when it's
+// asked for, and checked then. Read whole into RAM it was capped at 128 MB, and MH Rise's compute shaders alone, built
+// ahead by the warm-up (program.cpp), are some 200 MB of SPIR-V. What's added and not written yet is kept in memory
+// until it is.
 //
 // Formato (little endian): cabecera de 32 bytes "NVSPIRV1", u32 formato, u32 0, u64 huella del traductor, u64 0;
 // después registros: u32 'SPVR', u32 bytes, u64 clave.a, u64 clave.b, u64 FNV-1a de los bytes, y los bytes (serialize).
@@ -94,11 +99,11 @@ private:
 
     std::mutex mutex_;
     std::condition_variable cv_;
-    std::unordered_map<Key, std::vector<uint8_t>, KeyHash> entries_;  // traducciones serializadas
-    std::unordered_set<Key, KeyHash> on_disk_;
-    std::deque<std::pair<Key, std::vector<uint8_t>>> queue_;
+    std::unordered_map<Key, std::pair<uint64_t, uint32_t>, KeyHash> index_;  // on disk: the payload's offset, size
+    std::unordered_map<Key, std::vector<uint8_t>, KeyHash> pending_;        // added, not written (yet, or ever)
+    std::deque<Key> queue_;
     bool opened_ = false, loaded_ = false, gave_up_ = false, stop_ = false, writing_ = false;
-    int fd_ = -1;
+    int fd_ = -1, read_fd_ = -1;  // (read_fd_ stays open while the writer may give up on fd_)
     uint64_t file_bytes_ = 0, build_ = 0;
     std::string path_;
     std::thread thread_;
@@ -107,5 +112,6 @@ private:
 
 // La del proceso (no se destruye nunca).
 Cache& global();
+
 
 }  // namespace nvn::spirv_cache

@@ -46,11 +46,15 @@ inline Values read() {
     return out;
 }
 
-// When mhr.ini last changed (0: not there), to read it again only then.
+// When mhr.ini last changed (0: not there), to read it again only then. Its time, size and inode together: the
+// settings menu writes a new file and renames it over the old one, up to 20 times a second while the HUD editor
+// drags, and storage that keeps times to the second (or 2 s, on FAT) gave two of those the same time.
 inline long long stamp() {
     struct stat st;
     if (stat(path().c_str(), &st) != 0) return 0;
-    return static_cast<long long>(st.st_mtim.tv_sec) * 1000000000ll + st.st_mtim.tv_nsec;
+    const unsigned long long time = static_cast<unsigned long long>(st.st_mtim.tv_sec) * 1000000000ull + st.st_mtim.tv_nsec;
+    return static_cast<long long>(time ^ (static_cast<unsigned long long>(st.st_size) << 40) ^
+                                  (static_cast<unsigned long long>(st.st_ino) * 0x9E3779B97F4A7C15ull));
 }
 
 // 1 / on / true / yes, or any other number but 0.

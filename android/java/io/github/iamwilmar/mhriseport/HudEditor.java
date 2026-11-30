@@ -114,6 +114,7 @@ final class HudEditor extends View {
     // picture is stretched by it
     private float squeeze() {
         if (layout.canvasWidth > 1930) return 1f;  // (the game lays the interface out at the picture's shape itself)
+        if (ini.on("hud_stretch")) return 1f;  // (stretched with the picture, as the renderer leaves it)
         float s = picture.width() / picture.height() / (16f / 9f);
         return Math.abs(s - 1f) > 0.01f ? s : 1f;
     }

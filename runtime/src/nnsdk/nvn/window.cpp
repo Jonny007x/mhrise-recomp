@@ -6,6 +6,7 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cmath>
@@ -444,6 +445,14 @@ BaseResolution base_resolution() {
     return {1.0f, 540};
 }
 
+// The game's window (its crop): the scene is 3/4 of it times the rate, so at 21:9 (1680x720) 360p is 840x360. For the log.
+std::atomic<int> g_window_w{1280}, g_window_h{720};
+void note_window_size(int w, int h) {
+    if (w > 0 && h > 0) g_window_w.store(w, std::memory_order_relaxed), g_window_h.store(h, std::memory_order_relaxed);
+}
+int scene_w(float rate) { return static_cast<int>(g_window_w.load(std::memory_order_relaxed) * 0.75f * rate); }
+int scene_h(float rate) { return static_cast<int>(g_window_h.load(std::memory_order_relaxed) * 0.75f * rate); }
+
 struct DynamicResolution {
     int level = 0;
     int since_change = 1000;  // frames de GPU desde el último cambio
@@ -487,8 +496,8 @@ void dynamic_resolution(int64_t period_ns) {
     const BaseResolution base = base_resolution();
     static int base_logged = 0;
     if (base.lines != base_logged) {
-        NVN_LOG("resolución base: %dp (escena %dx%d)%s\n", base.lines, static_cast<int>(960 * base.rate),
-                static_cast<int>(540 * base.rate), NVN_FLAG("no_dynamic_resolution") ? ", fija" : ", la dinámica baja desde ahí");
+        NVN_LOG("resolución base: %dp (escena %dx%d)%s\n", base.lines, scene_w(base.rate), scene_h(base.rate),
+                NVN_FLAG("no_dynamic_resolution") ? ", fija" : ", la dinámica baja desde ahí");
         base_logged = base.lines;
     }
     if (NVN_FLAG("no_dynamic_resolution")) {
@@ -525,8 +534,8 @@ void dynamic_resolution(int64_t period_ns) {
         if (level != d.level) {
             if (d.logged++ < 40)
                 NVN_LOG("resolución dinámica: x%.3f -> x%.3f (escena ~%dx%d), GPU del juego %.1f ms\n", kRates[d.level],
-                        kRates[level], static_cast<int>(960 * base.rate * kRates[level]),
-                        static_cast<int>(540 * base.rate * kRates[level]), gpu / 1e6);
+                        kRates[level], scene_w(base.rate * kRates[level]),
+                        scene_h(base.rate * kRates[level]), gpu / 1e6);
             d.level = level;
             d.since_change = 0;
             d.changes++;
@@ -940,6 +949,7 @@ void nvnWindowSetCrop(void* window, int x, int y, int w, int h) {
     const VkRect2D crop{{x, y}, {static_cast<uint32_t>(std::max(w, 0)), static_cast<uint32_t>(std::max(h, 0))}};
     if (memcmp(&crop, &logged, sizeof crop) != 0) NVN_LOG("recorte de la ventana %d,%d %dx%d\n", x, y, w, h), logged = crop;
     win->crop = crop;
+    note_window_size(w, h);
 }
 // NVNrectangle: x, y, ancho, alto.
 void nvnWindowGetCrop(const void* window, int* rect) {

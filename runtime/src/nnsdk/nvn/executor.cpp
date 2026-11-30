@@ -2493,7 +2493,7 @@ private:
     // under way (put back as the draw ends, so the game's own value is what the next draw starts from)
     std::vector<hud::Piece> hud_pieces_;
     long long hud_stamp_ = -1;
-    bool hud_layout_on_ = false, hud_editing_ = false;
+    bool hud_layout_on_ = false, hud_editing_ = false, hud_target_logged_ = false;
     std::vector<hud::Element> hud_drawn_;  // (while the editor is open: this frame's elements, for hud_pieces.txt)
     hud::Box hud_run_;                     // the run the last element was in, and its piece (-1: none)
     int hud_run_piece_ = -1;
@@ -7905,7 +7905,9 @@ void Executor::load_hud_layout(const nnsdk::ini::Values& values) {
     if (stamp == hud_stamp_) return;
     hud_stamp_ = stamp;
     hud_layout_on_ = nnsdk::ini::on(values, "hud_layout", false);
-    hud_editing_ = nnsdk::ini::on(values, "hud_editing", false);
+    const bool editing = nnsdk::ini::on(values, "hud_editing", false);
+    if (editing && !hud_editing_) hud_target_logged_ = false;  // (once each time the editor opens)
+    hud_editing_ = editing;
     std::vector<hud::Piece> pieces;
     for (int i = 0; i < hud::kMaxPieces; i++) {
         const auto it = values.find("hud_piece." + std::to_string(i));
@@ -7926,7 +7928,17 @@ void Executor::move_hud_element(const cmd::Draw& d) {
     if (!hud_layout_on_ && !hud_editing_ && hud_squeeze_ == 1.0f) return;
     const ProgramStage* vs = st_.stages[static_cast<int>(Stage::Vertex)];
     if (!vs || vs->print != hud::kUiVertexPrint || st_.rt.depth || st_.rt.count < 1 || !st_.rt.colors[0]) return;
-    if (st_.rt.colors[0]->desc.width < 1280 || st_.rt.colors[0]->desc.height != 720) return;  // (wider: the game's at the aspect ratio)
+    // The game's own interface target: 1280x720 handheld, 1920x1080 docked (TV mode), and wider at another aspect
+    // ratio. Its UI shader also draws into smaller ones (icons and the minimap put together off the screen): not those.
+    const uint32_t ui_w = static_cast<uint32_t>(st_.rt.colors[0]->desc.width);
+    const uint32_t ui_h = static_cast<uint32_t>(st_.rt.colors[0]->desc.height);
+    if ((ui_h != 720 && ui_h != 1080) || ui_w * 9 < ui_h * 16) {
+        if (hud_editing_ && !hud_target_logged_) {
+            hud_target_logged_ = true;
+            NVN_LOG("HUD editor: the interface draws into %ux%u, which isn't the screen's: those aren't moved\n", ui_w, ui_h);
+        }
+        return;
+    }
     const BufferRange& u = st_.bindings[static_cast<int>(Stage::Vertex)].uniforms[0];
     if (!u.address || u.size < (hud::kMatrixFloat + hud::kMatrixFloats + 1) * sizeof(float)) return;
     float* m = reinterpret_cast<float*>(u.address) + hud::kMatrixFloat;
@@ -7952,6 +7964,7 @@ void Executor::move_hud_element(const cmd::Draw& d) {
                 break;
             }
     const bool backdrop = element.box.x1 - element.box.x0 >= hud::kBackdropWidth;
+    const bool full_screen = backdrop && element.box.x0 <= hud::kScreenEdge && element.box.x1 >= hud_canvas_width_ - hud::kScreenEdge;
     if (same_run) {
         hud_run_.add(element.box);
     } else {
@@ -7967,11 +7980,12 @@ void Executor::move_hud_element(const cmd::Draw& d) {
     const float across = reinterpret_cast<const float*>(u.address)[16];  // (the interface's projection: 2 / its width)
     if (across > 0.0f) hud_canvas_width_ = 2.0f / across;
     const float squeeze = hud_squeeze_;
-    if (!moves && (squeeze == 1.0f || backdrop)) return;
+    if (!moves && (squeeze == 1.0f || full_screen)) return;
     memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
     hud_restore_.matrix = m;
     if (moves) hud::place(m, hud_pieces_[piece]);
     if (squeeze != 1.0f && !backdrop) hud::squeeze(m, hud_run_squeeze_x_, squeeze);
+    else if (squeeze != 1.0f && !full_screen) hud::shift(m, hud_run_squeeze_x_, squeeze);
     copied_.invalidate(u.address, u.size);
 }
 
@@ -7990,7 +8004,8 @@ void Executor::end_hud_frame() {
     if (frame_ % 3 == 0 && nnsdk::ini::stamp() != hud_stamp_) load_hud_layout(nnsdk::ini::read());
     // How much the game's frame is stretched to the picture (none when the game renders at the picture's shape itself)
     const float shape = g_picture_aspect.load(std::memory_order_relaxed) / g_output_aspect.load(std::memory_order_relaxed);
-    hud_squeeze_ = std::fabs(shape - 1.0f) > 0.01f ? shape : 1.0f;
+    // <data>/hud_stretch (live, Display → HUD shape → Stretched): the interface stretched with the picture, as it was
+    hud_squeeze_ = std::fabs(shape - 1.0f) > 0.01f && !NVN_FLAG("hud_stretch") ? shape : 1.0f;
     hud_run_ = hud::Box();
     hud_run_piece_ = -1;
     hud_run_sided_ = false;

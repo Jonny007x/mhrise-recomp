@@ -1,6 +1,5 @@
 #include "loader/run.h"
 #include "loader/game_frame.h"
-#include "loader/game_window.h"
 
 #include <dlfcn.h>
 #include <pthread.h>
@@ -123,7 +122,6 @@ int nier_run(const RunConfig& cfg) {
     std::string err;
     if (!init_imports(cfg.nnsdk, err)) die(err);
     if (!load_nso(cfg.exefs + "/main", g_main, err)) die(err);
-    game_window::configure(g_main, cfg.window_width, cfg.window_height);
 #ifdef MHRISE_LUA_DEBUG
     if (const char* priv = getenv("NIER_INTERNO")) {
         const auto scripts = std::filesystem::path(priv) / "reframework" / "autorun";
