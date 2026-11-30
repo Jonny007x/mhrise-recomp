@@ -7913,11 +7913,11 @@ void Executor::move_hud_element(const cmd::Draw& d) {
     hud_run_piece_ = piece;
     const bool moves = piece >= 0 && hud_layout_on_ && (hud_pieces_[piece].on_screen || hud_pieces_[piece].seen);
     const float squeeze = hud_squeeze_;
-    if (!moves && squeeze == 1.0f) return;
+    if (!moves && (squeeze == 1.0f || element.box.x1 - element.box.x0 >= hud::kBackdropWidth)) return;
     memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
     hud_restore_.matrix = m;
     if (moves) hud::place(m, hud_pieces_[piece]);
-    if (squeeze != 1.0f) hud::squeeze(m, hud_run_squeeze_x_, squeeze);
+    if (squeeze != 1.0f && element.box.x1 - element.box.x0 < hud::kBackdropWidth) hud::squeeze(m, hud_run_squeeze_x_, squeeze);
     copied_.invalidate(u.address, u.size);
 }
 

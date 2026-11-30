@@ -112,6 +112,10 @@ inline float squeeze_anchor(const Box& first, float kind, Place place) {
     return middle < 640 ? 0 : middle > 1280 ? 1920 : 960;
 }
 
+// A backdrop (a loading screen's picture, a menu's full-screen background) is as wide as the screen: it is meant to
+// fill it, so it keeps the stretch
+constexpr float kBackdropWidth = 1600.0f;
+
 inline void squeeze(float* m, float anchor_x, float squeeze) {
     m[0] /= squeeze;
     m[4] /= squeeze;
