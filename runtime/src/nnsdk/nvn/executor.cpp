@@ -2449,8 +2449,8 @@ private:
     // issued, the trace (<data>/trazar) prints each one's number, and the draws listed here are not drawn. Hiding a
     // range and looking at the screen says which element those draws are; see docs/hud-probe.md.
     std::vector<std::pair<uint32_t, uint32_t>> probe_hide_;
-    uint32_t probe_index_ = 0, probe_total_ = 0;  // (the last frame's draw count, for counting from the end)
-    uint32_t probe_tail_skip_ = 0, probe_tail_count_ = 0, probe_hidden_ = 0;
+    uint32_t probe_index_ = 0;
+    uint32_t probe_tail_skip_ = 0, probe_tail_count_ = 0;
     void refresh_probe_hide();
     // Perfil: tiempo total en run() (incluye la espera a la GPU) y en las esperas a la GPU.
     uint64_t prof_run_us_ = 0, prof_gpu_wait_us_ = 0, prof_submits_ = 0, prof_draws_ = 0;
@@ -2574,7 +2574,9 @@ private:
 
 public:
     uint64_t frame_ = 0;
-    uint32_t probe_draw_ = 0;  // the HUD probe: draws issued so far this frame (reset when a frame ends)
+    // The HUD probe's counters, read when a frame ends: draws issued this frame, last frame's total (for counting back
+    // from the end), and how many were left out
+    uint32_t probe_draw_ = 0, probe_total_ = 0, probe_hidden_ = 0;
     uint64_t frame_run_ns_ = 0;  // los envíos de este frame (para g_drop_stats al presentar)
     int64_t game_gpu_ns() const { return frame_gpu_ns_.load(std::memory_order_relaxed); }
 
