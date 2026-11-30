@@ -3,6 +3,11 @@
 // The camera: via.Camera.set_AspectRatio on the main view's camera, through the VM's Invoke with the shape boxed as a
 // System.Single, the same way a script's call goes. The game puts its 16:9 back as it updates the camera, so it is set
 // after that, in BeginRendering, every frame; and back to 16:9 once when the aspect ratio returns to it.
+//
+// Rise's field of view is across the width: a wider shape alone keeps the width and cuts the height. So the field of
+// view is widened as much as the shape (tan of its half angle times the shape over 16:9), and the picture keeps the
+// game's height with more at the sides. The game's own value is the base each frame; when it didn't set one since
+// ours, the base stays the one before.
 
 #include "loader/game_frame.h"
 
@@ -31,6 +36,8 @@ struct Camera {
     bool tried = false, ok = false, applied = false;
     uintptr_t main_view = 0, view_camera = 0;  // native getters
     uint32_t set_aspect = 0, single = 0;       // the setter's TDB row, System.Single's type
+    uint32_t get_fov = 0, set_fov = 0;
+    float base_fov = 0, our_fov = 0;           // the game's field of view, and the one we last set
     float (*picture_aspect)() = nullptr;       // libnnsdk's: the shape the picture is shown at
 } g_camera;
 
@@ -60,16 +67,25 @@ uintptr_t vm_context() {
 }
 
 // Runs a method through the VM with its arguments boxed; false if the game threw (cleared, as a script's call does)
-bool invoke(uintptr_t context, uint32_t method, uintptr_t receiver, const uintptr_t* arguments, uint32_t count) {
+bool invoke(uintptr_t context, uint32_t method, uintptr_t receiver, const uintptr_t* arguments, uint32_t count,
+            uintptr_t* result = nullptr) {
     auto* exception_frame = *reinterpret_cast<uint8_t**>(context + 0x50);
     if (!exception_frame || *reinterpret_cast<uintptr_t*>(exception_frame + 0x18)) return false;
     using Invoke = uintptr_t (*)(uintptr_t, const uint8_t*, uintptr_t, const uintptr_t*, uint32_t);
-    reinterpret_cast<Invoke>(g_main->addr(rise::build::kInvoke))(context, g_tdb->methods.data() + 12ull * method, receiver,
-                                                                 arguments, count);
+    const uintptr_t returned = reinterpret_cast<Invoke>(g_main->addr(rise::build::kInvoke))(
+        context, g_tdb->methods.data() + 12ull * method, receiver, arguments, count);
     auto& exception = *reinterpret_cast<uintptr_t*>(exception_frame + 0x18);
+    if (result) *result = returned;
     if (!exception) return true;
     exception = 0;
     return false;
+}
+
+// Where a boxed value's bytes start (0: not a box we can read)
+uintptr_t box_payload(uintptr_t box) {
+    const uintptr_t info = box ? *reinterpret_cast<const uintptr_t*>(box) : 0;
+    const int32_t offset = info ? *reinterpret_cast<const int32_t*>(info - 8) : 0;
+    return offset >= 16 && offset <= 64 ? box + offset : 0;
 }
 
 // A boxed System.Single
@@ -77,11 +93,9 @@ uintptr_t box_single(uintptr_t context, float value) {
     using Allocate = uintptr_t (*)(uintptr_t, const uint8_t*, int);
     const uintptr_t box = reinterpret_cast<Allocate>(g_main->addr(rise::build::kAllocate))(
         context, g_tdb->types.data() + 72ull * g_camera.single, 0);
-    if (!box) return 0;
-    const uintptr_t info = *reinterpret_cast<const uintptr_t*>(box);
-    const int32_t offset = info ? *reinterpret_cast<const int32_t*>(info - 8) : 0;
-    if (offset < 16 || offset > 64) return 0;
-    memcpy(reinterpret_cast<void*>(box + offset), &value, sizeof value);
+    const uintptr_t payload = box_payload(box);
+    if (!payload) return 0;
+    memcpy(reinterpret_cast<void*>(payload), &value, sizeof value);
     return box;
 }
 
@@ -94,6 +108,9 @@ void resolve_camera() {
         g_camera.set_aspect = camera ? g_tdb->lookup_method(camera, "set_AspectRatio", 1) : 0;
         if (!g_camera.picture_aspect || !g_camera.set_aspect || !g_camera.single)
             throw std::runtime_error("no via.Camera.set_AspectRatio");
+        g_camera.get_fov = g_tdb->lookup_method(camera, "get_FOV", 0);
+        g_camera.set_fov = g_tdb->lookup_method(camera, "set_FOV", 1);
+        if (!g_camera.get_fov || !g_camera.set_fov) printf("[wide] no via.Camera FOV: the picture keeps its width, not its height\n");
         g_camera.main_view = native(rise::build::kMainViewMethod);
         g_camera.view_camera = native(rise::build::kViewCameraMethod);
         g_camera.ok = true;
@@ -101,6 +118,26 @@ void resolve_camera() {
     } catch (const std::exception& e) {
         printf("[wide] the camera's shape stays the game's: %s\n", e.what());
     }
+}
+
+// The field of view widened by `factor` (1: the game's own back)
+void widen_fov(uintptr_t context, uintptr_t camera, float factor) {
+    if (!g_camera.get_fov || !g_camera.set_fov) return;
+    uintptr_t boxed = 0;
+    if (!invoke(context, g_camera.get_fov, camera, nullptr, 0, &boxed)) return;
+    const uintptr_t payload = box_payload(boxed);
+    if (!payload) return;
+    float now;
+    memcpy(&now, reinterpret_cast<const void*>(payload), sizeof now);
+    if (!(now > 0.0f && now < 179.0f)) return;
+    if (g_camera.our_fov == 0 || std::fabs(now - g_camera.our_fov) > 1e-4f) g_camera.base_fov = now;  // (the game's)
+    const bool degrees = g_camera.base_fov > 3.2f;
+    const float half = (degrees ? g_camera.base_fov * 3.14159265f / 180.0f : g_camera.base_fov) / 2;
+    float wanted = 2 * std::atan(std::tan(half) * factor);
+    if (degrees) wanted = wanted * 180.0f / 3.14159265f;
+    wanted = std::min(wanted, degrees ? 170.0f : 2.96f);
+    const uintptr_t value = box_single(context, wanted);
+    if (value && invoke(context, g_camera.set_fov, camera, &value, 1)) g_camera.our_fov = factor == 1.0f ? 0 : wanted;
 }
 
 // The picture's shape for the camera when it isn't the game's 16:9, put back to 16:9 once when it returns
@@ -127,7 +164,8 @@ void update_camera(uintptr_t context) {
         if (!told) printf("[wide] the camera's set_AspectRatio failed (%s)\n", boxed ? "the game threw" : "no box"), told = true;
         return;
     }
-    if (g_camera.applied != wide) printf("[wide] camera at %.3f\n", aspect);
+    widen_fov(context, camera, wide ? shape / kGameAspect : 1.0f);
+    if (g_camera.applied != wide) printf("[wide] camera at %.3f, field of view %.2f (the game's %.2f)\n", aspect, g_camera.our_fov, g_camera.base_fov);
     g_camera.applied = wide;
 }
 

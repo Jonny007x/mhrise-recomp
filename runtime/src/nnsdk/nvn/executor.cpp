@@ -2464,7 +2464,8 @@ private:
     hud::Box hud_run_;                     // the run the last element was in, and its piece (-1: none)
     int hud_run_piece_ = -1;
     float hud_squeeze_ = 1.0f;     // Wide screen: the interface narrowed by this, as the picture is stretched by it
-    float hud_run_squeeze_x_ = 0;  // (the point the run it is in narrows toward)
+    float hud_run_squeeze_x_ = 0;  // (the point the run it is in narrows toward, once its first piece set it)
+    bool hud_run_sided_ = false;
     struct HudRestore {
         float* matrix = nullptr;
         float saved[hud::kMatrixFloats];
@@ -7904,20 +7905,25 @@ void Executor::move_hud_element(const cmd::Draw& d) {
                 piece = static_cast<int>(i);
                 break;
             }
+    const bool backdrop = element.box.x1 - element.box.x0 >= hud::kBackdropWidth;
     if (same_run) {
         hud_run_.add(element.box);
     } else {
         hud_run_ = element.box;
+        hud_run_sided_ = false;
+    }
+    if (!hud_run_sided_ && !backdrop) {  // (the side comes from the run's first piece that isn't a backdrop)
         hud_run_squeeze_x_ = hud::squeeze_anchor(element.box, m[16] /* (the draw's kind: 30 is text) */, element.place);
+        hud_run_sided_ = true;
     }
     hud_run_piece_ = piece;
     const bool moves = piece >= 0 && hud_layout_on_ && (hud_pieces_[piece].on_screen || hud_pieces_[piece].seen);
     const float squeeze = hud_squeeze_;
-    if (!moves && (squeeze == 1.0f || element.box.x1 - element.box.x0 >= hud::kBackdropWidth)) return;
+    if (!moves && (squeeze == 1.0f || backdrop)) return;
     memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
     hud_restore_.matrix = m;
     if (moves) hud::place(m, hud_pieces_[piece]);
-    if (squeeze != 1.0f && element.box.x1 - element.box.x0 < hud::kBackdropWidth) hud::squeeze(m, hud_run_squeeze_x_, squeeze);
+    if (squeeze != 1.0f && !backdrop) hud::squeeze(m, hud_run_squeeze_x_, squeeze);
     copied_.invalidate(u.address, u.size);
 }
 
@@ -7938,6 +7944,7 @@ void Executor::end_hud_frame() {
     hud_squeeze_ = std::fabs(shape - 1.0f) > 0.01f ? shape : 1.0f;
     hud_run_ = hud::Box();
     hud_run_piece_ = -1;
+    hud_run_sided_ = false;
     if (hud_editing_ && frame_ % 6 == 0 && !hud_drawn_.empty()) {
         const std::string path = nnsdk::ini::data_dir() + "/hud_pieces.txt";
         const std::string text = hud::describe(hud::group(hud_drawn_));
