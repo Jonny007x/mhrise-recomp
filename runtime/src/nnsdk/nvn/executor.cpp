@@ -61,6 +61,8 @@
 
 namespace nvn {
 
+extern std::atomic<float> g_picture_aspect;  // (the shape the picture is shown at: picture_rect)
+
 namespace {
 
 // DIAGNÓSTICO, siempre: el SPIR-V de cada etapa de una pipeline que el driver no quiso crear (el VK_ERROR_UNKNOWN del
@@ -2461,6 +2463,8 @@ private:
     std::vector<hud::Element> hud_drawn_;  // (while the editor is open: this frame's elements, for hud_pieces.txt)
     hud::Box hud_run_;                     // the run the last element was in, and its piece (-1: none)
     int hud_run_piece_ = -1;
+    float hud_squeeze_ = 1.0f;     // Wide screen: the interface narrowed by this, as the picture is stretched by it
+    float hud_run_squeeze_x_ = 0;  // (the point the run it is in narrows toward)
     struct HudRestore {
         float* matrix = nullptr;
         float saved[hud::kMatrixFloats];
@@ -7872,12 +7876,12 @@ void Executor::load_hud_layout(const nnsdk::ini::Values& values) {
 // element is in, and, if the player moved that piece, its world matrix moved for this draw only
 void Executor::move_hud_element(const cmd::Draw& d) {
     hud_restore_.matrix = nullptr;
-    if (!hud_layout_on_ && !hud_editing_) return;
+    if (!hud_layout_on_ && !hud_editing_ && hud_squeeze_ == 1.0f) return;
     const ProgramStage* vs = st_.stages[static_cast<int>(Stage::Vertex)];
     if (!vs || vs->print != hud::kUiVertexPrint || st_.rt.depth || st_.rt.count < 1 || !st_.rt.colors[0]) return;
     if (st_.rt.colors[0]->desc.width != 1280 || st_.rt.colors[0]->desc.height != 720) return;
     const BufferRange& u = st_.bindings[static_cast<int>(Stage::Vertex)].uniforms[0];
-    if (!u.address || u.size < (hud::kMatrixFloat + hud::kMatrixFloats) * sizeof(float)) return;
+    if (!u.address || u.size < (hud::kMatrixFloat + hud::kMatrixFloats + 1) * sizeof(float)) return;
     float* m = reinterpret_cast<float*>(u.address) + hud::kMatrixFloat;
     hud::Element element{{m[12], m[13]}, {}};
     float lo[3], hi[3];
@@ -7900,13 +7904,20 @@ void Executor::move_hud_element(const cmd::Draw& d) {
                 piece = static_cast<int>(i);
                 break;
             }
-    if (same_run) hud_run_.add(element.box);
-    else hud_run_ = element.box;
+    if (same_run) {
+        hud_run_.add(element.box);
+    } else {
+        hud_run_ = element.box;
+        hud_run_squeeze_x_ = hud::squeeze_anchor(element.box, m[16] /* (the draw's kind: 30 is text) */, element.place);
+    }
     hud_run_piece_ = piece;
-    if (piece < 0 || !hud_layout_on_ || (!hud_pieces_[piece].on_screen && !hud_pieces_[piece].seen)) return;
+    const bool moves = piece >= 0 && hud_layout_on_ && (hud_pieces_[piece].on_screen || hud_pieces_[piece].seen);
+    const float squeeze = hud_squeeze_;
+    if (!moves && squeeze == 1.0f) return;
     memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
     hud_restore_.matrix = m;
-    hud::place(m, hud_pieces_[piece]);
+    if (moves) hud::place(m, hud_pieces_[piece]);
+    if (squeeze != 1.0f) hud::squeeze(m, hud_run_squeeze_x_, squeeze);
     copied_.invalidate(u.address, u.size);
 }
 
@@ -7923,6 +7934,8 @@ void Executor::end_hud_frame() {
     for (hud::Piece& p : hud_pieces_) p.on_screen = p.seen, p.seen = false;
     // A change from the editor within a few frames: stat() on mhr.ini is cheap, the file is only read when it changed
     if (frame_ % 3 == 0 && nnsdk::ini::stamp() != hud_stamp_) load_hud_layout(nnsdk::ini::read());
+    const float shape = g_picture_aspect.load(std::memory_order_relaxed) / (16.0f / 9.0f);
+    hud_squeeze_ = std::fabs(shape - 1.0f) > 0.01f ? shape : 1.0f;
     hud_run_ = hud::Box();
     hud_run_piece_ = -1;
     if (hud_editing_ && frame_ % 6 == 0 && !hud_drawn_.empty()) {
@@ -12769,6 +12782,9 @@ void wait_idle() {
 
 // Aspect ratio (Display → Aspect ratio, live), like Eden's: the picture in the largest rectangle of that shape that fits
 // the screen, centred, black around it. 16:9 is the game's own; stretch fills the screen as before.
+// A shape other than 16:9 is drawn at that shape: the game's camera takes it (loader/game_frame.cpp), so 21:9 sees more
+// to the sides instead of a stretched 16:9, and the interface is narrowed back to its own shape (hud_parts.h).
+std::atomic<float> g_picture_aspect{16.0f / 9.0f};
 void picture_rect(VkExtent2D screen, VkExtent2D* out, VkOffset2D* at) {
     float aspect = 16.0f / 9.0f;
     if (NVN_FLAG("aspect_4_3")) aspect = 4.0f / 3.0f;
@@ -12777,6 +12793,10 @@ void picture_rect(VkExtent2D screen, VkExtent2D* out, VkOffset2D* at) {
     else if (NVN_FLAG("aspect_stretch")) aspect = 0.0f;
     *out = screen;
     *at = {};
+    if (screen.width && screen.height) {
+        const float shape = static_cast<float>(screen.width) / static_cast<float>(screen.height);
+        g_picture_aspect.store(aspect > 0.0f ? aspect : shape, std::memory_order_relaxed);
+    }
     if (aspect <= 0.0f || !screen.width || !screen.height) return;
     const float shape = static_cast<float>(screen.width) / static_cast<float>(screen.height);
     if (shape > aspect + 0.01f) out->width = std::max(1u, static_cast<uint32_t>(std::lround(screen.height * aspect)));
@@ -12792,3 +12812,8 @@ bool blit_to_swapchain(Texture& texture, const VkRect2D& crop, VkImage image, Vk
 std::mutex& vk_queue_mutex() { return g_queue_mutex; }
 
 }  // namespace nvn
+
+// The loader's wide screen camera (loader/game_frame.cpp) asks for the picture's shape
+extern "C" __attribute__((visibility("default"))) float nnsdk_picture_aspect() {
+    return nvn::g_picture_aspect.load(std::memory_order_relaxed);
+}

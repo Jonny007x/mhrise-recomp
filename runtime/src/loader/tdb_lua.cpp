@@ -2,6 +2,7 @@
 #include "loader/application_lua.h"
 #include "loader/imports.h"
 #include "loader/live_read.h"
+#include "loader/rise_build.h"
 #include "loader/lua_explorer.h"
 #include "loader/lua_data.h"
 #include "loader/lua_frame_gc.h"
@@ -330,10 +331,10 @@ int find_type(lua_State *L) {
 
 // Switch 16.0.1 main. Verified on-device against the live TDB and the managed
 // vtable entries for PlayerManager.awake/start/onDestroy/update.
-constexpr size_t update_rva = 0x5b79bbc, instance_rva = 0x2629f0,
-                 find_rva = 0x2b9b9c;
-constexpr size_t update_method = 225661, instance_method = 222817,
-                 find_method = 225669;
+constexpr size_t update_rva = rise::build::kPlayerUpdateRva,
+                 instance_rva = 0x2629f0, find_rva = 0x2b9b9c;
+constexpr size_t update_method = rise::build::kPlayerUpdateMethod,
+                 instance_method = 222817, find_method = 225669;
 struct PlayerProbe {
   const Module &main;
   Tdb tdb;

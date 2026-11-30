@@ -94,10 +94,10 @@ final class HudEditor extends View {
         float left = area.left - origin[0], top = area.top - origin[1];
         float w = area.width(), h = area.height();
         float aspect = 16f / 9f;
-        if (ini.on("aspect_stretch")) aspect = w / h;
-        else if (ini.on("aspect_4_3")) aspect = 4f / 3f;
-        else if (ini.on("aspect_21_9")) aspect = 21f / 9f;
+        if (ini.on("aspect_4_3")) aspect = 4f / 3f;  // (in the renderer's order: picture_rect)
         else if (ini.on("aspect_16_10")) aspect = 16f / 10f;
+        else if (ini.on("aspect_21_9")) aspect = 21f / 9f;
+        else if (ini.on("aspect_stretch")) aspect = w / h;
         float pw = Math.min(w, h * aspect), ph = pw / aspect;
         picture.set(left + (w - pw) / 2, top + (h - ph) / 2, left + (w + pw) / 2, top + (h + ph) / 2);
     }
@@ -110,8 +110,22 @@ final class HudEditor extends View {
         return picture.height() / 1080f;
     }
 
+    // A shape other than 16:9: the renderer narrows (or widens) the interface by this (hud_parts.h squeeze), as the
+    // picture is stretched by it
+    private float squeeze() {
+        float s = picture.width() / picture.height() / (16f / 9f);
+        return Math.abs(s - 1f) > 0.01f ? s : 1f;
+    }
+
     private void frameOf(HudLayout.Piece p, RectF out) {
         float[] b = p.placed();
+        float s = squeeze();
+        if (s != 1f) {  // (toward the side it is on, as the renderer does for the piece's run)
+            float width = p.x1 - p.x0, middle = (p.x0 + p.x1) / 2;
+            float a = width > 1200 ? 960 : middle < 640 ? 0 : middle > 1280 ? 1920 : 960;
+            b[0] = a + (b[0] - a) / s;
+            b[2] = a + (b[2] - a) / s;
+        }
         out.set(picture.left + b[0] * sx(), picture.top + b[1] * sy(), picture.left + b[2] * sx(), picture.top + b[3] * sy());
     }
 
@@ -186,7 +200,7 @@ final class HudEditor extends View {
                 if (pinching && e.getPointerCount() >= 2 && startSpan > 0) {
                     p.size = clamp(Math.round(startSize * span(e) / startSpan), HudLayout.MIN_SIZE, HudLayout.MAX_SIZE);
                 } else if (!pinching) {
-                    p.dx = clamp(p.dx + Math.round((e.getX() - lastX) / sx()), -1920, 1920);
+                    p.dx = clamp(p.dx + Math.round((e.getX() - lastX) * squeeze() / sx()), -1920, 1920);
                     p.dy = clamp(p.dy + Math.round((e.getY() - lastY) / sy()), -1080, 1080);
                     lastX = e.getX();
                     lastY = e.getY();

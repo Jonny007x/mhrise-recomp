@@ -1,4 +1,5 @@
 #include "loader/probe.h"
+#include "loader/game_frame.h"
 #ifdef MHRISE_LUA_DEBUG
 #include "loader/tdb_lua.h"
 #endif
@@ -27,6 +28,7 @@ struct Probe {
 
 Probe g_probes[64];
 uint32_t g_count = 0;
+bool g_lua_hook = false;  // (the Lua runtime set up its PlayerManager.update probe too)
 
 // Instrucciones que dependen del pc: en el stub harían otra cosa.
 bool pc_relative(uint32_t insn) {
@@ -51,12 +53,13 @@ uint32_t branch(const void* from, const void* to, uint32_t opcode) {
 extern "C" void nier_on_probe(uint64_t id, uint64_t* regs, const uint64_t* stub) {
     if (id >= g_count) return;
     Probe& p = g_probes[id];
-#ifdef MHRISE_LUA_DEBUG
     if (p.player_update) {
-        on_player_update(regs[0], regs[1]);
+        game_frame::on_update(regs[0], regs[1]);
+#ifdef MHRISE_LUA_DEBUG
+        if (g_lua_hook) on_player_update(regs[0], regs[1]);
+#endif
         return;
     }
-#endif
     const uint32_t n = p.hits++;
     if (n >= p.limit) return;
     char name[32] = "?";
@@ -72,7 +75,8 @@ extern "C" void nier_on_probe(uint64_t id, uint64_t* regs, const uint64_t* stub)
     if (n + 1 == p.limit) printf("[sonda] main+%#lx: más llamadas, ya no las registro\n", p.offset);
 }
 
-bool install(Module& mod, std::string& err, size_t player_update) {
+bool install(Module& mod, std::string& err, size_t player_update, bool lua_hook) {
+    g_lua_hook = lua_hook;
     const char* data = getenv("NIER_DATA");
     std::ifstream in(std::string(data ? data : ".") + "/sondas");
     if (!in && !player_update) return true;

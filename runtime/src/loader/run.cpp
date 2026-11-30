@@ -1,4 +1,5 @@
 #include "loader/run.h"
+#include "loader/game_frame.h"
 
 #include <dlfcn.h>
 #include <pthread.h>
@@ -138,12 +139,15 @@ int nier_run(const RunConfig& cfg) {
            g_main.symbols.size(), g_main.relocs.size());
 
     auto resolve = [&](const ElfSym& s) { return resolve_import(s, have_sdk ? &g_sdk : nullptr); };
-    size_t player_update = 0;
+    size_t lua_update = 0;
 #ifdef MHRISE_LUA_DEBUG
     if (const char* priv = getenv("NIER_INTERNO"))
-        player_update = prepare_player_probe(g_main, std::filesystem::path(priv) / "reframework");
+        lua_update = prepare_player_probe(g_main, std::filesystem::path(priv) / "reframework");
 #endif
-    if (!relocate(g_main, resolve, err) || !probe::install(g_main, err, player_update) || !tls::patch(g_main, err) ||
+    const size_t frame_update = game_frame::prepare(g_main);  // (the same function: one hook for both)
+    const size_t player_update = frame_update ? frame_update : lua_update;
+    if (!relocate(g_main, resolve, err) || !probe::install(g_main, err, player_update, lua_update != 0) ||
+        !tls::patch(g_main, err) ||
         !protect(g_main, err))
         die(err);
     report_imports(cfg.list_stubs);

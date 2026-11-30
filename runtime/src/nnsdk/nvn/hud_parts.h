@@ -98,6 +98,26 @@ inline bool inside(const Box& small, const Box& big) {
     return small.x0 >= big.x0 && small.x1 <= big.x1 && small.y0 >= big.y0 && small.y1 <= big.y1;
 }
 
+// Wide screen: the picture is stretched sideways by `squeeze` to fill a long screen, and each run of the interface is
+// narrowed by as much about one point, so it keeps its shape. The point keeps a run on its side: one starting on the
+// left third of the canvas narrows toward the left edge, on the right third toward the right, else toward the middle
+// (a whole-screen window too). A run that starts with text (a name over a character, drawn where the 3D puts it)
+// narrows about its own place, so it stays over what it names.
+constexpr float kTextKind = 30.0f;  // (the float after the matrix: the kind of draw, 30 for text)
+
+inline float squeeze_anchor(const Box& first, float kind, Place place) {
+    if (kind == kTextKind) return place.x;
+    const float middle = (first.x0 + first.x1) / 2;
+    if (first.x1 - first.x0 > 1200) return 960;
+    return middle < 640 ? 0 : middle > 1280 ? 1920 : 960;
+}
+
+inline void squeeze(float* m, float anchor_x, float squeeze) {
+    m[0] /= squeeze;
+    m[4] /= squeeze;
+    m[12] = anchor_x + (m[12] - anchor_x) / squeeze;
+}
+
 // The frame's elements, in the order they were drawn, grouped into pieces (see above)
 inline std::vector<Piece> group(const std::vector<Element>& elements) {
     std::vector<Piece> runs;

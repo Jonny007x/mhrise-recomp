@@ -11,6 +11,8 @@
 namespace probe {
 
 // Antes de tls::patch (el área de parches aún es RW; tls::patch la protege). Sin el fichero no hace nada.
-bool install(Module& mod, std::string& err, size_t player_update = 0);
+// player_update: the offset of PlayerManager.update to hook for game_frame.cpp (and, with lua_hook, the Lua runtime's
+// own probe there), 0 for none
+bool install(Module& mod, std::string& err, size_t player_update = 0, bool lua_hook = false);
 
 }  // namespace probe

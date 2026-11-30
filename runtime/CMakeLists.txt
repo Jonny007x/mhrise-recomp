@@ -146,6 +146,7 @@ add_library(loader_core OBJECT
   src/loader/tls.cpp
   src/loader/tls_slow.S
   src/loader/probe.cpp
+  src/loader/game_frame.cpp
   src/loader/probe_slow.S
 )
 target_include_directories(loader_core PUBLIC src)
