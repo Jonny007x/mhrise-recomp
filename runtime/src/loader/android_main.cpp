@@ -353,8 +353,6 @@ struct PadSettings {
 };
 std::mutex g_pad_mutex;
 PadSettings g_pad;
-// What Android's Back does (GameActivity.nativeBackAction): 1 opens the settings menu, 0 is "-" for the game
-std::atomic<int> g_back_mode{1};
 
 // The buttons a mapped key presses; false if the key keeps its usual meaning
 bool mapped_key(int32_t keycode, uint64_t* out) {
@@ -614,10 +612,10 @@ int32_t on_input(android_app* app, AInputEvent* event) {
                 swallow_up = false;
                 return 1;
             }
-            // Android's own Back (the navigation bar's button, or the swipe from the left edge) opens the settings menu, as
-            // in other emulators, unless the player chose the old "-" (Settings → Controller). A controller's Back key
-            // (its source is a gamepad's) stays "-". Acts on the release; the press and its repeats are swallowed.
-            if ((AInputEvent_getSource(event) & AINPUT_SOURCE_GAMEPAD) != AINPUT_SOURCE_GAMEPAD && g_back_mode.load() == 1) {
+            // Android's own Back (the navigation bar's button, or the swipe from the left edge) always opens the settings
+            // menu, as in other emulators, so there's always a way back to it. A controller's Back key (its source is a
+            // gamepad's) stays "-". Acts on the release; the press and its repeats are swallowed.
+            if ((AInputEvent_getSource(event) & AINPUT_SOURCE_GAMEPAD) != AINPUT_SOURCE_GAMEPAD) {
                 if (AKeyEvent_getAction(event) == AKEY_EVENT_ACTION_UP) request_settings();
                 return 1;
             }
@@ -741,6 +739,8 @@ void on_cmd(android_app* app, int32_t cmd) {
         g_window_state.window = app->window;
         if (!g_cfg.native_window) {  // la primera: arranca el juego
             g_cfg.native_window = app->window;
+            g_cfg.window_width = ANativeWindow_getWidth(app->window);
+            g_cfg.window_height = ANativeWindow_getHeight(app->window);
             g_window_state.serial = g_window_state.done = 1;
             pthread_t thread;
             pthread_create(&thread, nullptr, game_main, nullptr);
@@ -845,11 +845,6 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivi
     }
     g_key_buttons = 0;  // (a key held while its mapping changed would stay pressed)
     publish();
-}
-
-extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeBackAction(JNIEnv*, jclass, jint mode) {
-    g_back_mode.store(mode == 0 ? 0 : 1);
-    printf("[entrada] Back de Android: %s\n", mode == 0 ? "es \"-\" para el juego" : "abre los ajustes");
 }
 
 // ---- el teclado de la consola (nn::swkbd: host.h, NnsdkText; android/java: GameActivity.askText, TextPrompt) ------

@@ -52,6 +52,21 @@ final class TouchPad extends View {
         invalidate();
     }
 
+    // A controller is connected (GameActivity watches the input devices): with Settings → Controller → "Hide touch controls
+    // when a controller is connected" on, the controls go (the gear stays, and the layout editor shows them all). A touch
+    // on the screen brings them back, until a controller is connected again.
+    private boolean padConnected, revealed;
+
+    void setPadConnected(boolean connected) {
+        if (padConnected == connected) return;
+        padConnected = connected;
+        revealed = false;
+        if (hiddenByPad()) releaseAll();  // (a finger left on a button that just went)
+        invalidate();
+    }
+
+    private boolean hiddenByPad() { return padConnected && cfg.hideOnPad && !editing && !revealed; }
+
     private final Controls cfg;
     private final Host host;
     private static final Ctl[] CONTROLS = Ctl.values();
@@ -238,7 +253,7 @@ final class TouchPad extends View {
 
     private boolean active(Ctl c) {
         if (c == Ctl.MENU) return cfg.touchOn || editing;  // (the gear goes with the touch controls: Back opens the settings then)
-        if (!cfg.touchOn) return false;
+        if (!cfg.touchOn || hiddenByPad()) return false;
         if (c == Ctl.MOD && !modsAvailable) return false;
         if (c.combo() && cfg.combo[c.comboIndex()] == 0) return false;
         return cfg.shown[c.ordinal()] || editing;
@@ -294,6 +309,10 @@ final class TouchPad extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN && hiddenByPad() && cfg.touchOn) {  // playing by touch after all
+            revealed = true;
+            invalidate();
+        }
         int index = e.getActionIndex();
         long timeNs = e.getEventTime() * 1_000_000L;
         switch (action) {

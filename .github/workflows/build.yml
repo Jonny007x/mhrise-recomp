@@ -39,12 +39,30 @@ jobs:
           key: ffmpeg-android-${{ hashFiles('tools/build_ffmpeg.sh') }}
       - name: FFmpeg (video fallback)
         run: bash tools/build_ffmpeg.sh
+      # A push to a branch: the same optimized, release-signed APKs as a tag's release (they install over it), as this
+      # run's artifact instead of a release, to try a change before tagging it. Without the signing secrets (a pull
+      # request from a fork) the debug build, as before.
       - name: Build APK
         env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.RELEASE_KS_PASS }}
           LUA_LAB: '1'
-        run: bash tools/build_apk.sh
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KS_PASS" ]; then
+            bash tools/build_apk.sh
+            exit 0
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          export RELEASE=1 KEYSTORE="$RUNNER_TEMP/release.jks" KEY_ALIAS=recomp
+          NAME="${GITHUB_REF_NAME//\//-}-${GITHUB_SHA::7}"
+          APK_OUT="build/mhriseport-$NAME.apk" bash tools/build_apk.sh
+          APK_OUT="build/mhriseport-$NAME-antutu.apk" PACKAGE=com.antutu.ABenchMark \
+            LABEL="MH Rise port (AnTuTu)" bash tools/build_apk.sh
+          APK_OUT="build/mhriseport-$NAME-ludashi.apk" PACKAGE=com.ludashi.benchmark \
+            LABEL="MH Rise port (Ludashi)" bash tools/build_apk.sh
+          rm -f "$RUNNER_TEMP/release.jks" build/mhriseport.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: mhriseport
-          path: build/mhriseport.apk
+          name: mhriseport-${{ github.sha }}
+          path: build/mhriseport*.apk
           if-no-files-found: error

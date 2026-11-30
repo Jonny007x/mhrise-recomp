@@ -121,9 +121,8 @@ may stutter while its shaders are translated and compiled; they are cached for t
     several buttons at once (A+X, say, or a stick direction: LS↑ holds the left stick all the way up) when you touch it.
     One of a single button is called *Button n* and looks like that button; one of several, *Combo n*. They are for the
     touch screen only; a controller button that does the same is a *custom binding* (under *Controller*).
-  - *Back button / gesture* (under Controller) sets what Android's Back does (the button, or the swipe from the left
-    edge): *Open settings* (the default, as in other emulators) or *Minus (−)*. A controller's own Back key is always −.
-    Turning the on-screen controls off hides the gear too, so keep Back on *Open settings* if you do.
+  - Android's Back (the button, or the swipe from the left edge) always opens the settings, as in other emulators, so
+    they stay reachable with the on-screen controls off. A controller's own Back key is −.
   - *Haptic feedback* (under Controller): the game's vibration on the controller's motors, with a *Strength* from 0
     (off) to 200 % (100 is as the game asks) and a *Test vibration* button. Needs a controller Android can vibrate; with
     two motors (Android 12 and up) the game's low band goes to the first and the high band to the second.
@@ -364,6 +363,9 @@ for blood splashes turning into big patches and some collision particles drawn h
 (its commits up to 2026-11-22, merged with their history). Their NVN/Vulkan resource work behind those fixes came
 with it.
 
+Custom quests use the file format of Fexty's [Quest Loader](https://github.com/Fexty12573/RiseQuestLoader) and load
+the way it loads them (written again here on the Lua runtime, not its code).
+
 Textures as ASTC converts BC2/BC3 blocks whose alpha is a single value straight to ASTC, without the encoder, after the
 same idea in GameNative's Mesa wrapper (MIT), and encodes the other big ones on the GPU as they load, as that wrapper's
 upload path does (`shaders/astc_encode.comp`, written for this project from the ASTC specification).
@@ -419,6 +421,11 @@ hotkey sets another, up to three buttons) and the **MOD** touch control, which s
 layout moves it, changes its look or hides it like any other control); Debug → **Lua / TDB** shows what the scripts did at start-up. This is
 [yun-wulian](https://github.com/yun-wulian)'s work (see Credits).
 
+The `reframework` folders (`autorun`, `data`, `images`, `fonts`, `quests`) are made when the game starts, so a mod
+never finds one missing. A script that opens files the PC way, by a path from the game's folder
+(`io.open("reframework/data/x.json")`, as many do instead of `json`/`fs`), gets the same file here: a write makes any
+folder it needs, and a read also looks in the mods' own `reframework` folders.
+
 The imgui table has REFramework's whole list of widgets except its draw lists, font loading and ImGuizmo (tables,
 menus, child windows, list boxes, color edits, drag_float2-4, scrolling, style colors…). A call a script makes that
 isn't here yet does nothing instead of stopping the script, and the log and Lua / TDB name it once, with the script
@@ -431,6 +438,16 @@ MIT) work too: its `d2d` Lua API (`register`, text and `Font`/`measure`, rectang
 lines, circles and ovals, pies and rings, `Image` from a mod's `reframework/images`, `surface_size`) is written again
 here on the MOD UI's overlay, so the plugin's Windows DLL isn't needed (an import skips it). Text uses the MOD UI's
 font at the size asked; a font file a mod brings isn't loaded.
+
+Custom quests made for Fexty's **Quest Loader** ([RiseQuestLoader](https://github.com/Fexty12573/RiseQuestLoader))
+load without the plugin: the port reads the same files, `reframework/quests/*.json` (and `reframework/data/quests`,
+where some monster mods put theirs), adds each quest to the game when the scripts start, and puts it on the quest
+counter's list for its rank and stars. A quest with the ID of one of the game's replaces it (as Quest Loader's
+replacement quests do), and the custom spawns in `quests/spawn/stage` work too. **Add a mod** takes a quest mod as it
+comes, with or without the `reframework` folder around `quests`. A quest's text follows the language the game is
+set to in its options, else the file's fallback language. Quest Loader's in-game window (export, unload) isn't here, and a quest
+for a monster that only a PC `.pak` adds won't run. The log and Lua / TDB say how many quests were added (`Quest
+Loader:`).
 
 ### Cheats
 

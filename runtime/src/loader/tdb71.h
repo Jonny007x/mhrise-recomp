@@ -35,6 +35,7 @@ struct Tdb {
   mutable std::map<std::pair<uint32_t, std::string>, int64_t> resolved_fields;
   Bytes types, type_impls, methods, method_impls, strings, fields, field_impls,
       parameters, byte_pool, initializers;
+  const uint8_t *header = nullptr;  // (where the VM points to it: its static fields are found from there)
   explicit Tdb(const Module &main) {
     auto data =
         slice({main.base, main.size}, main.seg_off[2], main.seg_size[2]);
@@ -44,6 +45,7 @@ struct Tdb {
     if (start == data.end())
       throw std::runtime_error("TDB71 not found");
     Bytes db = data.subspan(start - data.begin());
+    header = db.data();
     if (read<uint32_t>(db, 8) != 0)
       throw std::runtime_error("Expected pre-initialization TDB");
     auto table = [&](size_t offset, size_t count, uint64_t stride) {

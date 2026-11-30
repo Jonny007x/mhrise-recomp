@@ -1,6 +1,8 @@
 #include "loader/lua_data.h"
 #include <fstream>
 #include <algorithm>
+#include <cstring>
+#include <strings.h>
 #include <cstdlib>
 #include <lua.hpp>
 #include <nlohmann/json.hpp>
@@ -124,6 +126,59 @@ void write_file(const fs::path &path, const std::string &contents) {
     unlink(pattern.c_str());
     throw std::runtime_error("Cannot store mod data");
   }
+}
+// Scripts written for PC open files by paths relative to the game's folder, where REFramework runs
+// ("reframework/data/x.json"). Here that's the folder reframework sits in. A read looks in the mods' reframework
+// folders too, and a write makes the folders it needs, so a mod never fails over one that isn't there yet.
+fs::path game_path(lua_State *L, int index, bool read, bool make_folders) {
+  std::string name = luaL_checkstring(L, index);
+  std::replace(name.begin(), name.end(), '\\', '/');
+  if (name.empty() || name.front() == '/')
+    return name;
+  while (name.starts_with("./"))
+    name.erase(0, 2);
+  const fs::path root = lua_tostring(L, lua_upvalueindex(2));
+  fs::path path;
+  constexpr std::string_view prefix = "reframework/";
+  if (name.size() > prefix.size() && strncasecmp(name.c_str(), prefix.data(), prefix.size()) == 0) {
+    const auto rest = name.substr(prefix.size());
+    path = root / rest;
+    std::error_code ec;
+    for (size_t i = 1; read && !fs::exists(path, ec) && i <= lua_rawlen(L, lua_upvalueindex(3)); ++i) {
+      lua_rawgeti(L, lua_upvalueindex(3), i);
+      if (auto candidate = fs::path(lua_tostring(L, -1)) / rest; fs::exists(candidate, ec))
+        path = candidate;
+      lua_pop(L, 1);
+    }
+  } else {
+    path = root.parent_path() / name;
+  }
+  if (make_folders) {
+    std::error_code ec;
+    fs::create_directories(path.parent_path(), ec);
+  }
+  return path;
+}
+
+// io.open, io.lines, os.remove and os.rename with those paths. Upvalues: the original function, the app's reframework
+// folder, every reframework folder, and which function it is
+int game_file(lua_State *L) {
+  const auto which = lua_tointeger(L, lua_upvalueindex(4));
+  if (lua_type(L, 1) == LUA_TSTRING) {
+    bool write = which == 2 || which == 3;
+    if (which == 0)
+      write = strpbrk(luaL_optstring(L, 2, "r"), "wa+") != nullptr;
+    lua_pushstring(L, game_path(L, 1, !write, write && which != 2).c_str());
+    lua_replace(L, 1);
+  }
+  if (which == 3 && lua_type(L, 2) == LUA_TSTRING) {
+    lua_pushstring(L, game_path(L, 2, false, true).c_str());
+    lua_replace(L, 2);
+  }
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_insert(L, 1);
+  lua_call(L, lua_gettop(L) - 1, LUA_MULTRET);
+  return lua_gettop(L);
 }
 int process(lua_State *L) {
   auto op = static_cast<Op>(lua_tointeger(L, lua_upvalueindex(1)));
@@ -276,4 +331,23 @@ void mod_lua::open_data(lua_State *L, const std::filesystem::path &root) {
   add("read", Op::Read);
   add("write", Op::Write);
   lua_setglobal(L, "fs");
+  int which = 0;
+  for (auto [library, name] : {std::pair{"io", "open"}, std::pair{"io", "lines"}, std::pair{"os", "remove"},
+                               std::pair{"os", "rename"}}) {
+    lua_getglobal(L, library);
+    if (lua_istable(L, -1)) {
+      lua_getfield(L, -1, name);
+      lua_pushstring(L, root.c_str());
+      lua_createtable(L, roots.size(), 0);
+      for (size_t i = 0; i < roots.size(); ++i) {
+        lua_pushstring(L, roots[i].c_str());
+        lua_rawseti(L, -2, i + 1);
+      }
+      lua_pushinteger(L, which);
+      lua_pushcclosure(L, game_file, 4);
+      lua_setfield(L, -2, name);
+    }
+    lua_pop(L, 1);
+    ++which;
+  }
 }

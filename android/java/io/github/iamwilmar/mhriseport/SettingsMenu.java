@@ -261,7 +261,8 @@ final class SettingsMenu {
         exclusive(tr("Aspect ratio", "宽高比"),
                 tr("The shape of the picture on your screen. 16:9 is the game's own, with black bars at the sides on a long "
                         + "phone. The others draw the game at that shape: 21:9 or Stretch on a long phone shows more of the world "
-                        + "at the sides, with the HUD and menus at their own shape. Live (the wider view shows in the village and quests).", "默认 16:9，长屏两侧留黑。其他选项按该比例绘制游戏：21:9 或铺满屏幕可看到更宽的视野，HUD 与菜单保持原有比例并贴靠各自一侧。立即生效（更宽的视野在村庄或任务中生效）。"),
+                        + "at the sides, with the HUD and menus at their own shape. The game renders at the new shape from its next start "
+                        + "(until then the picture is widened from 16:9 in the village and quests).", "默认 16:9，长屏两侧留黑。其他选项按该比例绘制游戏：21:9 或铺满屏幕可看到更宽的视野，HUD 与菜单保持原有比例并贴靠各自一侧。立即生效（更宽的视野在村庄或任务中生效）。"),
                 new String[] {tr("Default (16:9)", "默认（16:9）"), tr("Force 4:3", "强制 4:3"), tr("Force 21:9", "强制 21:9"), tr("Force 16:10", "强制 16:10"), tr("Stretch to screen", "铺满屏幕")},
                 new String[] {null, "aspect_4_3", "aspect_21_9", "aspect_16_10", "aspect_stretch"});
         exclusive(tr("HUD shape", "HUD 形状"),
@@ -1096,7 +1097,7 @@ final class SettingsMenu {
     private void buildTouch() {
         header(tr("Touch controls", "触控"));
         toggle(tr("On-screen controls", "显示虚拟手柄"),
-                tr("The buttons, sticks and the gear over the game. Off, they are all hidden: Back opens the settings (see Controller → Back button).", "在游戏画面上显示按键、摇杆和齿轮按钮。关闭后全部隐藏，可用返回键打开设置（见「实体手柄」→ 返回键）。"),
+                tr("The buttons, sticks and the gear over the game. Off, they are all hidden: Back opens the settings.", "在游戏画面上显示按键、摇杆和齿轮按钮。关闭后全部隐藏，可用返回键打开设置。"),
                 () -> cfg.touchOn ? 1 : 0, v -> cfg.touchOn = v != 0);
         number(tr("Opacity", "不透明度"), tr("How much of the game shows through the controls.", "调整透过控件看到游戏画面的程度。"), 20, 100, 5, " %", () -> cfg.opacity, v -> cfg.opacity = v);
         number(tr("Size", "大小"), tr("All controls at once. Each one also has its own, in Edit layout.", "统一调整所有控件大小。可在「编辑布局」中单独调整各个控件。"), 60, 160, 5, " %", () -> cfg.size,
@@ -1169,12 +1170,14 @@ final class SettingsMenu {
                 new String[] {tr("By controller", "按手柄识别"), "Z / RZ", "RX / RY"}, () -> cfg.rightAxes,
                 v -> cfg.rightAxes = v);
 
-        header(tr("Back button", "返回键"));
-        choice(tr("Back button / gesture", "返回键 / 手势"),
-                tr("What Android's Back does: the button, or the swipe from the left edge of the screen. Open settings, as in other "
-                        + "emulators, or press − for the game. (A controller's own Back key is always −.)", "安卓返回键或从屏幕左边缘滑动的作用：打开设置（与其他模拟器一致），或作为游戏中的 −。（手柄自带的返回键始终是 −。）"),
-                new String[] {tr("Open settings", "打开设置"), tr("Minus (−)", "减号 (−)")}, () -> cfg.backOpensMenu ? 0 : 1,
-                v -> cfg.backOpensMenu = v == 0);
+        toggle(tr("Hide touch controls when a controller is connected", "连接手柄时隐藏触控按键"),
+                tr("The on-screen buttons and sticks go away while a controller is connected and come back when it's unplugged. "
+                        + "Touch the screen to bring them back meanwhile. The gear stays.",
+                        "连接手柄时隐藏屏幕按键和摇杆，拔出后恢复。期间触摸屏幕可临时显示。齿轮按钮保留。"),
+                () -> cfg.hideOnPad ? 1 : 0, v -> cfg.hideOnPad = v != 0);
+        String padName = GameActivity.controllerConnected();
+        note(padName != null ? tr("Connected now: ", "当前已连接：") + padName
+                             : tr("No controller is connected right now.", "当前未连接手柄。"));
 
         header(tr("Haptic feedback", "手柄震动"));
         number(tr("Strength", "强度"), tr("How strongly the controller vibrates, as a share of the game's own vibration: 100 is as the game "

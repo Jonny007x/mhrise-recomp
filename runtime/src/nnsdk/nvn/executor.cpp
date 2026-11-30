@@ -2505,6 +2505,7 @@ private:
         float* matrix = nullptr;
         float saved[hud::kMatrixFloats];
     } hud_restore_;
+    void apply_render_targets(const cmd::SetRenderTargets& v);
     bool vertex_bounds(const cmd::Draw& d, float lo[3], float hi[3]) const;
     void move_hud_element(const cmd::Draw& d);
     void restore_hud_element();
@@ -3788,6 +3789,22 @@ void Executor::read_flags() {
 
 // --- Estado ---
 
+void Executor::apply_render_targets(const cmd::SetRenderTargets& v) {
+    // Los mismos targets con las mismas vistas: el pase abierto sigue (NieR vuelve a enlazar los suyos).
+    const bool same = opt_.rt_igual && same_targets(v, st_.rt);
+    if (same && in_render_pass_ && !st_.rt_dirty) prof_rt_kept_++;
+    // merged_passes: otros targets cuyos adjuntos están todos en el pase abierto: sigue, con las máscaras de los
+    // que no son suyos a cero.
+    const bool within = !same && merge_passes_ && in_render_pass_ && !st_.rt_dirty && targets_within(v, cur_pass_rt_);
+    st_.rt = v;
+    if (within) {
+        rp_keep_masks_ = keep_masks_for(v);
+        prof_rt_merged_++;
+    } else if (!same) {
+        st_.rt_dirty = true;
+    }
+}
+
 void Executor::apply(const Command& c) {
     cur_command_ = &c;
     if (frame_ == trace_frame_) trace_counts_[c.index()]++;
@@ -3795,19 +3812,7 @@ void Executor::apply(const Command& c) {
         [&](const auto& v) {
             using T = std::decay_t<decltype(v)>;
             if constexpr (std::is_same_v<T, cmd::SetRenderTargets>) {
-                // Los mismos targets con las mismas vistas: el pase abierto sigue (NieR vuelve a enlazar los suyos).
-                const bool same = opt_.rt_igual && same_targets(v, st_.rt);
-                if (same && in_render_pass_ && !st_.rt_dirty) prof_rt_kept_++;
-                // merged_passes: otros targets cuyos adjuntos están todos en el pase abierto: sigue, con las máscaras de los
-                // que no son suyos a cero.
-                const bool within = !same && merge_passes_ && in_render_pass_ && !st_.rt_dirty && targets_within(v, cur_pass_rt_);
-                st_.rt = v;
-                if (within) {
-                    rp_keep_masks_ = keep_masks_for(v);
-                    prof_rt_merged_++;
-                } else if (!same) {
-                    st_.rt_dirty = true;
-                }
+                apply_render_targets(v);
             } else if constexpr (std::is_same_v<T, cmd::ClearColor>) {
                 clear_color(v);
             } else if constexpr (std::is_same_v<T, cmd::ClearDepthStencil>) {
@@ -7977,9 +7982,9 @@ void Executor::move_hud_element(const cmd::Draw& d) {
     }
     hud_run_piece_ = piece;
     const bool moves = piece >= 0 && hud_layout_on_ && (hud_pieces_[piece].on_screen || hud_pieces_[piece].seen);
+    const float squeeze = hud_squeeze_;
     const float across = reinterpret_cast<const float*>(u.address)[16];  // (the interface's projection: 2 / its width)
     if (across > 0.0f) hud_canvas_width_ = 2.0f / across;
-    const float squeeze = hud_squeeze_;
     if (!moves && (squeeze == 1.0f || full_screen)) return;
     memcpy(hud_restore_.saved, m, sizeof hud_restore_.saved);
     hud_restore_.matrix = m;

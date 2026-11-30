@@ -204,7 +204,28 @@ final class ModFiles {
         try {
             File archive = new File(work, "archive");
             Files.copy(source, archive.toPath());
-            return installUnpacked(ModArchive.unpack(archive, work), filename, data, work);
+            Map<String, File> files = ModArchive.unpack(archive, work);
+            // A pack of mods (an archive of archives, as a Nexus collection or a shared folder comes): each one its own
+            List<String> inner = new ArrayList<>();
+            for (String n : files.keySet())
+                if (n.toLowerCase(Locale.ROOT).matches(".+\\.(?:zip|7z|rar)")) inner.add(n);
+            if (!inner.isEmpty() && inner.size() == files.size()) {
+                List<String> added = new ArrayList<>(), failed = new ArrayList<>();
+                File last = null;
+                for (String n : inner) {
+                    String name = n.substring(n.lastIndexOf('/') + 1);
+                    try (InputStream in = Files.newInputStream(files.get(n).toPath())) {
+                        added.add(importArchive(in, name, data));
+                        last = lastImported;
+                    } catch (IOException e) {
+                        failed.add(name + ": " + e.getMessage());
+                    }
+                }
+                lastImported = last;
+                if (added.isEmpty()) throw new IOException(String.join("; ", failed));
+                return String.join("; ", added) + (failed.isEmpty() ? "" : ". Not added: " + String.join("; ", failed));
+            }
+            return installUnpacked(files, filename, data, work);
         } finally {
             deleteTree(work);
         }
@@ -219,6 +240,7 @@ final class ModFiles {
         Files.createDirectory(staged.toPath());
         Map<String, File> pc = PcLooseMod.select(files);
         int scripts = stageFramework(files, staged);
+        int quests = stageQuests(files, staged);
         String description;
         if (!pc.isEmpty()) {
             File game = PcLooseMod.romfs(data);
@@ -233,7 +255,7 @@ final class ModFiles {
                     files.keySet().stream().filter(n -> n.matches("(?i)(?:.*/)?natives/stm/.+")).count() - pc.size();
             if (inactive > 0)
                 description += ", " + inactive + " inactive or metadata files skipped";
-        } else if (scripts == 0
+        } else if (scripts + quests == 0
                 || files.keySet().stream().anyMatch(
                         n -> n.matches("(?i)(?:.*/)?(?:natives|romfs|cheats|exefs)/.+"))) {
             description = installSwitch(files, staged);
@@ -246,13 +268,14 @@ final class ModFiles {
                         Long.toString(PcLooseMod.nextOrder(data)).getBytes(StandardCharsets.UTF_8));
             description += (description.isEmpty() ? "" : ", ") + scripts + " Lua/data files";
         }
+        if (quests > 0) description += (description.isEmpty() ? "" : ", ") + quests + " quest files";
         Files.move(staged.toPath(), dest.toPath());
         return "\"" + dest.getName() + "\": " + description;
     }
 
     private static int stageFramework(Map<String, File> files, File staged) throws IOException {
         boolean explicit =
-                files.keySet().stream().anyMatch(p -> p.matches("(?i)(?:.*/)?reframework/(autorun|data|images|fonts)/.+"));
+                files.keySet().stream().anyMatch(p -> p.matches("(?i)(?:.*/)?reframework/(autorun|data|images|fonts|quests)/.+"));
         String wrapper = null;
         if (!explicit) {
             java.util.regex.Pattern autorun = java.util.regex.Pattern.compile("(?i)^((?:.*/)?)autorun/.+");
@@ -281,7 +304,7 @@ final class ModFiles {
         }
         String prefixPattern = explicit ? "(?:(.*)/)?reframework/" : java.util.regex.Pattern.quote(wrapper);
         java.util.regex.Pattern layout =
-                java.util.regex.Pattern.compile("(?i)^" + prefixPattern + "(autorun|data|images|fonts)/(.+)$");
+                java.util.regex.Pattern.compile("(?i)^" + prefixPattern + "(autorun|data|images|fonts|quests)/(.+)$");
         java.util.Set<String> paths = new java.util.HashSet<>();
         String root = null;
         for (Map.Entry<String, File> entry : files.entrySet()) {
@@ -308,6 +331,24 @@ final class ModFiles {
         return paths.size();
     }
 
+    // Quest Loader quests packed without the reframework folder around them (<mod>/quests/*.json, as many come):
+    // into reframework/quests, where the port's Quest Loader reads them
+    private static int stageQuests(Map<String, File> files, File staged) throws IOException {
+        java.util.regex.Pattern quest =
+                java.util.regex.Pattern.compile("(?i)^(?:.*/)?quests/((?:spawn/stage/)?[^/]+\\.json)$");
+        int count = 0;
+        for (Map.Entry<String, File> e : files.entrySet()) {
+            java.util.regex.Matcher m = quest.matcher(e.getKey());
+            if (!m.matches() || e.getKey().toLowerCase(Locale.ROOT).contains("reframework/")) continue;
+            File dest = new File(new File(new File(staged, "reframework"), "quests"), m.group(1));
+            if (dest.exists()) throw new IOException("Duplicate quest file: " + m.group(1));
+            Files.createDirectories(dest.getParentFile().toPath());
+            Files.copy(e.getValue().toPath(), dest.toPath());
+            count++;
+        }
+        return count;
+    }
+
     private static String installSwitch(Map<String, File> files, File staged) throws IOException {
         String prefix = null;
         boolean loose = false;
@@ -321,7 +362,21 @@ final class ModFiles {
             if (prefix != null) break;
             loose = true;
         }
-        if (prefix == null) throw new IOException("No natives/STM, romfs, exefs, cheats or natives folder");
+        if (prefix == null) {
+            // What a PC mod made for a mod manager has instead, said plainly
+            boolean pak = false, plugin = false, questLoader = false;
+            for (String n : files.keySet()) {
+                String l = n.toLowerCase(Locale.ROOT);
+                pak |= l.endsWith(".pak");
+                plugin |= l.endsWith(".dll");
+                questLoader |= l.endsWith("risequestloader.dll");
+            }
+            if (pak) throw new IOException("a PC .pak mod. Only its loose files can be added (natives/STM: many mods offer "
+                    + "a loose or Fluffy Mod Manager version)");
+            if (questLoader) throw new IOException("Quest Loader, which the port has built in: add the quest mods themselves");
+            if (plugin) throw new IOException("a REFramework plugin (.dll): Windows code, which can't run on Android");
+            throw new IOException("No natives/STM, romfs, exefs, cheats or natives folder");
+        }
         int count = 0;
         boolean exefs = false;
         for (Map.Entry<String, File> e : files.entrySet()) {

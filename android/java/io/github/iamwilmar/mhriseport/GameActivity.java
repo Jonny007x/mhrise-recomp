@@ -10,8 +10,12 @@ import android.widget.Toast;
 import android.graphics.PixelFormat;
 import android.os.Bundle;
 import android.os.VibrationEffect;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.hardware.input.InputManager;
+import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.Gravity;
 import android.os.Vibrator;
 import android.view.View;
@@ -37,7 +41,6 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     static native void nativePad(float deadzone, float trigger, int rightAxes, long[] combos, long[] mapping);
     static native void nativeTextAnswer(int serial, String text);
     // What Android's Back does (1: opens the settings, 0: it is "-" for the game), to the loader
-    static native void nativeBackAction(int mode);
     static native void nativeTurbo(boolean on);
     // Load after the NativeActivity has configured the game paths and driver environment.
     private static final class RuntimeLifecycle {
@@ -148,6 +151,44 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     private boolean shown;
     private Vibrator vibrator;
     private Rumble rumbler;  // the controller's motors (Rumble.java)
+    private InputManager inputs;
+    // Controllers plugged in or out: the touch controls hide while there is one (Settings → Controller)
+    private final InputManager.InputDeviceListener padListener = new InputManager.InputDeviceListener() {
+        @Override public void onInputDeviceAdded(int id) { checkPad(); }
+        @Override public void onInputDeviceRemoved(int id) { checkPad(); }
+        @Override public void onInputDeviceChanged(int id) { checkPad(); }
+    };
+
+    // The name of a connected controller, or null. Only a real one counts: the phone's own buttons, fingerprint reader
+    // and keyboards show up as joysticks or gamepads on some phones (why this was taken out on 27-11: the touch controls
+    // hid with nothing connected), so it has to be external, not virtual, have a gamepad's face buttons or a stick, and
+    // not be named like one of those.
+    static String controllerConnected() {
+        try {
+            for (int id : InputDevice.getDeviceIds()) {
+                InputDevice d = InputDevice.getDevice(id);
+                if (d == null || d.isVirtual() || (Build.VERSION.SDK_INT >= 29 && !d.isExternal())) continue;
+                int sources = d.getSources();
+                boolean stick = (sources & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK;
+                if ((sources & InputDevice.SOURCE_GAMEPAD) != InputDevice.SOURCE_GAMEPAD && !stick) continue;
+                String name = d.getName() == null ? "" : d.getName();
+                String lower = name.toLowerCase(java.util.Locale.ROOT);
+                boolean notPad = false;
+                for (String word : new String[] {"virtual", "uinput", "gpio", "keypad", "consumer control", "qwerty", "fingerprint", "-fpc"})
+                    notPad |= lower.contains(word);
+                if (notPad) continue;
+                boolean[] has = d.hasKeys(KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_B);
+                if (has[0] || has[1] || stick) return name;  // (some controllers don't list their face buttons)
+            }
+        } catch (RuntimeException ignored) {
+            // (a device gone while listed)
+        }
+        return null;
+    }
+
+    private void checkPad() {
+        if (pad != null) pad.setPadConnected(controllerConnected() != null);
+    }
     private CaptureButton capture;  // the floating capture button, while Debug → Capture button is on
     private WindowManager.LayoutParams captureLp;
 
@@ -169,6 +210,9 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         rumbler = new Rumble(this);
         applyPad();
         pad = new TouchPad(this, controls, this);
+        pad.setPadConnected(controllerConnected() != null);
+        inputs = (InputManager) getSystemService(Context.INPUT_SERVICE);
+        if (inputs != null) inputs.registerInputDeviceListener(padListener, new Handler(Looper.getMainLooper()));
         pad.setGameFps(gameFps());
         luaAtLaunch = luaScripts();
         pad.setModsAvailable(luaAtLaunch);
@@ -374,6 +418,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     protected void onDestroy() {
         // NativeActivity will tear down the runtime. Let parked threads finish cleanup with audio paused.
         RuntimeLifecycle.update(false, true);
+        if (inputs != null) inputs.unregisterInputDeviceListener(padListener);
         if (modUi != null) modUi.dispose();
         if (capture != null) {
             try {
@@ -400,15 +445,9 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         } catch (UnsatisfiedLinkError e) {
             System.err.println("[controles] el loader no tiene nativePad: " + e);
         }
-        try {
-            nativeBackAction(controls.backOpensMenu ? 1 : 0);
-        } catch (UnsatisfiedLinkError e) {
-            System.err.println("[controles] el loader no tiene nativeBackAction: " + e);
-        }
     }
 
-    // Android's Back (the button, or the swipe from the left edge) with Settings → Controller → Back set to open the
-    // settings: the loader (android_main.cpp, from a thread of its own) asks for the menu, as other emulators do
+    // Android's Back (the button, or the swipe from the left edge) opens the settings: the loader (android_main.cpp, from a thread of its own) asks for the menu, as other emulators do
     public void backToSettings() {
         runOnUiThread(() -> {
             if (pad == null || isFinishing() || pad.editing || (modUi != null && modUi.menuOpen())) return;
