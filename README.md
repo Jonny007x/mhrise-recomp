@@ -158,6 +158,8 @@ with adb); changing that setting in the menu moves it into the ini.
 | `dock_mode` | Docked mode: the game believes it's on the dock (1080p TV picture, about twice the pixels, and the controls as player 1's Pro Controller). For strong GPUs. Read at start-up. |
 | `no_dynamic_resolution`, `dynres_wide` | Settings → Resolution → Dynamic resolution. Standard (neither): when the GPU can't finish a frame in time the scene goes down in steps to 73 % of the base resolution, starting at full. Wide (`dynres_wide`): nine steps down to 50 %, starting at the lowest after every load and climbing while the GPU keeps up, for weak phones that sit at the floor of the standard range (from a fork by Yamiel78). Off (`no_dynamic_resolution`): always the base. Live. |
 | `no_fsr` | Plain linear scaling to the screen instead of FSR 1. Live. |
+| `filter` | Picture filter over the finished frame, before it's scaled to the screen: 1 Game Clarity, 2 Cinematic, 3 Vivid, 4 Competitive, 5 Adaptive Sharpen, 6 Filmic, 7 Arcade, 8 Retro CRT, 9 Upscale Sharp, 10 Pixel Clean, 11 Anime Edge (Settings → Resolution → Picture filter; off by default, nothing runs then). Live. |
+| `filter_strength` | The filter's strength, 0 to 100 (65 by default; the menu has Light 35, Medium 65, Strong 100). Live. |
 | `no_hud_frametime`, `no_hud_cpu`, `no_hud_gpu`, `no_hud_ram`, `no_hud_shaders` | Performance overlay lines under the FPS counter (Settings → Picture → Performance overlay), all on unless switched off here, each on its own: frame time and 1 % low, the game's CPU use, GPU load (where the phone lets apps read it: kgsl or `/sys/kernel/gpu`), the game's RAM and the phone's, pipelines being built. With any on, the counter is a small box that also shows the real fps under frame generation. Live. |
 | `sync_astc` | On Mali (BC textures stored as ASTC), a big texture level that isn't in the ASTC cache yet is encoded by a background thread instead of inside the frame, and drawn from its next smaller mip until it's ready (a moment of blur instead of a freeze, the first time a monster's or effect's textures load). This switch encodes them in the frame, as before. Live. |
 | `no_robust` | On Mali, robust buffer access is on by default: a shader reading past the end of a buffer gets 0 instead of a GPU page fault (`GROUP_ERROR_FATAL` in the log), which on Mali drops the whole batch of work and leaves black or magenta screens. This turns it off (Settings → Debug → Driver workarounds). `robusto` turns it on on other GPUs. At start-up. |
@@ -365,6 +367,10 @@ with it. From their later work (to 2026-11-30): Lua hooks on methods that share 
 touch controls refresh rate setting, the app declared as a game to Android, the fix for draws skipped while their
 shader translates (taken here for the passes not drawn every frame, so the common case stays smooth), and the reuse of
 mixed vertex copies behind their Narwa and Buddy Plaza fix (here for this renderer's vertex gathering).
+
+The picture filters are the ReShade-style presets of [Strikebull12](https://github.com/Strikebull12)'s
+[Winlator Ludashi Plus](https://github.com/Strikebull12/winlator_ludashi_plus) (MIT), from its `window_postfx.frag`,
+run here as a compute pass (`shaders/filters.comp`).
 
 Custom quests use the file format of Fexty's [Quest Loader](https://github.com/Fexty12573/RiseQuestLoader) and load
 the way it loads them (written again here on the Lua runtime, not its code).

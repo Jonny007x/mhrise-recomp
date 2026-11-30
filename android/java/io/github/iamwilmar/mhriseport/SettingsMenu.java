@@ -38,6 +38,10 @@ import java.util.function.IntSupplier;
 // are the game's switches: empty files in the game folder (runtime/src/nnsdk/nvn/flags.h) that the game checks once a
 // second. The ones only read at start-up say so in their help.
 final class SettingsMenu {
+    // The picture filters, in the order of runtime/src/nnsdk/nvn/shaders/filters.comp (mhr.ini filter = index)
+    private static final String[] FILTERS = {"Off", "Game Clarity", "Cinematic", "Vivid", "Competitive",
+            "Adaptive Sharpen", "Filmic", "Arcade", "Retro CRT", "Upscale Sharp", "Pixel Clean", "Anime Edge"};
+
     static final int PANEL = 0xF0201010, ROW = 0xFF2C1614, EDGE = 0xFFC49646, GOLD = 0xFFE2B65C, CREAM = 0xFFF0E4C8,
             DIM = 0xFFB09C84, RED = 0xFFB0221E, GREEN = 0xFF508E36;
 
@@ -306,6 +310,23 @@ final class SettingsMenu {
                 tr("AMD FSR 1 takes the 720p picture to the screen sharper than a plain scale. Off: linear scaling, a "
                         + "little cheaper.", "使用 AMD FSR 1 将 720p 画面放大至屏幕。关闭后采用开销较低的线性缩放。"),
                 "no_fsr", true);
+        choice(tr("Picture filter", "画面滤镜"),
+                tr("A look over the whole picture, from Winlator Ludashi Plus's presets: sharper detail, film colours, "
+                        + "a CRT screen… One extra pass over each frame: about a millisecond of GPU on a mid-range phone, "
+                        + "nothing when Off. Applies at once.", "整体画面风格，来自 Winlator Ludashi Plus 的预设：更清晰的细节、电影色调、CRT 显示器效果等。"
+                        + "每帧多一次处理，中端手机约占 1 毫秒 GPU，关闭时无开销。立即生效。"),
+                FILTERS, () -> {
+                    String v = ini.get("filter");
+                    int n = v == null ? 0 : parseInt(v);
+                    return n >= 0 && n < FILTERS.length ? n : 0;
+                }, v -> ini.set("filter", v == 0 ? null : Integer.toString(v)));
+        choice(tr("Filter strength", "滤镜强度"),
+                tr("How strong the picture filter is. Applies at once.", "画面滤镜的强度。立即生效。"),
+                new String[] {tr("Light", "弱"), tr("Medium", "中"), tr("Strong", "强")}, () -> {
+                    String v = ini.get("filter_strength");
+                    int n = v == null ? 65 : parseInt(v);
+                    return n < 50 ? 0 : n < 85 ? 1 : 2;
+                }, v -> ini.set("filter_strength", v == 1 ? null : v == 0 ? "35" : "100"));
 
         header(tr("Picture", "图像"));
         final String[] caps = {null, "fps_20", "fps_25", "fps_40", "fps_45", "60fps"};
@@ -2442,5 +2463,13 @@ final class SettingsMenu {
     private int dp(int v) {  // (scaled by the menu size; 1 dp rules never vanish)
         float px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v * scale, activity.getResources().getDisplayMetrics());
         return v > 0 ? Math.max(1, Math.round(px)) : Math.round(px);
+    }
+
+    private static int parseInt(String v) {
+        try {
+            return Integer.parseInt(v.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 }
