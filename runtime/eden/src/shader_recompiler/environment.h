@@ -86,6 +86,11 @@ public:
 
     [[nodiscard]] virtual bool IsTexturePixelFormatInteger(u32 raw_handle) = 0;
 
+    /// By where the handle is read from, for hosts that don't have the handle when translating
+    [[nodiscard]] virtual bool IsTexturePixelFormatIntegerAt(u32 cbuf_index, u32 cbuf_offset) {
+        return false;
+    }
+
     [[nodiscard]] virtual u32 ReadViewportTransformState() = 0;
 
     [[nodiscard]] virtual u32 TextureBoundBuffer() const = 0;

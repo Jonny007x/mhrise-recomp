@@ -258,6 +258,9 @@ bool ensure_translated(ProgramStage& stage);
 int translate_or_queue(ProgramStage& stage);
 // A compute stage with optimize_pending: its spirv-opt translation if the background thread has it (program.cpp).
 void take_optimized(ProgramStage& stage);
+// A texture or image of this shader, read from c<cbuf_index>[cbuf_offset], is bound with an integer format: noted for
+// the translations from the next start (nvnshader::Options::integer_handles). false if it was known already.
+bool note_integer_texture(uint64_t print, uint32_t cbuf_index, uint32_t cbuf_offset);
 // Precarga (program.cpp): el hilo que traduce los shaders al fijarlos le pasa al ejecutor cada compute traducido, para
 // crear su pipeline antes del primer dispatch (la toma warm_take).
 void prefetch_compute_pipeline(const ProgramStage& stage);

@@ -69,6 +69,12 @@ public:
         return Shader::TexturePixelFormat::A8B8G8R8_UNORM;
     }
     bool IsTexturePixelFormatInteger(u32) override { return false; }
+    bool IsTexturePixelFormatIntegerAt(u32 index, u32 offset) override {
+        const uint32_t at = index << 16 | offset;
+        for (uint32_t k = 0; k < options_.integer_handles_count; k++)
+            if (options_.integer_handles[k] == at) return true;
+        return false;
+    }
     u32 ReadViewportTransformState() override { return 1; }
     u32 TextureBoundBuffer() const override { return texture_bound_; }
     // Gráficos: lo dice la cabecera (SPH), como en Eden con un GPU de verdad (más la pila CRS). Compute no

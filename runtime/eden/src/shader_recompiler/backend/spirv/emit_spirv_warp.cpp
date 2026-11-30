@@ -4,6 +4,8 @@
 // SPDX-FileCopyrightText: Copyright 2021 yuzu Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+
 #include "shader_recompiler/backend/spirv/emit_spirv_instructions.h"
 #include "shader_recompiler/backend/spirv/spirv_emit_context.h"
 
@@ -90,7 +92,32 @@ Id GuestLane(EmitContext& ctx, Id index) {
     return ctx.OpBitwiseAnd(ctx.U32[1], index, ctx.Const(31U));
 }
 
+// Subgroups smaller than the guest's warp of 32 (Mali: 16). Reading a lane past the end of the subgroup is undefined,
+// so each subgroup works as a warp of its own: an absolute read past the end takes the last lane, and a relative one
+// (up, down, butterfly) counts as out of range. The game's light culling passes a warp's total after a prefix scan
+// with SHFL.IDX 31; on ARM's driver that read nothing and the lights' grid stayed empty (scenes lit by their glowing
+// parts only).
+bool SmallSubgroups(EmitContext& ctx) {
+    return ctx.profile.max_subgroup_size != 0 && ctx.profile.max_subgroup_size < 32;
+}
+
+Id ClampToSubgroup(EmitContext& ctx, Id thread_id) {
+    if (!SmallSubgroups(ctx)) {
+        return thread_id;
+    }
+    return ctx.OpUMin(ctx.U32[1], thread_id, ctx.Const(ctx.profile.max_subgroup_size - 1));
+}
+
+Id InSubgroup(EmitContext& ctx, Id in_range, Id src_thread_id) {
+    if (!SmallSubgroups(ctx)) {
+        return in_range;
+    }
+    const Id inside{ctx.OpULessThan(ctx.U1, src_thread_id, ctx.Const(ctx.profile.max_subgroup_size))};
+    return ctx.OpLogicalAnd(ctx.U1, in_range, inside);
+}
+
 Id ShuffleAbsolute(EmitContext& ctx, Id value, Id src_thread_id) {
+    src_thread_id = ClampToSubgroup(ctx, src_thread_id);
     if (!ctx.profile.has_broken_spirv_subgroup_shuffle) {
         return ctx.OpGroupNonUniformShuffle(ctx.U32[1], SubgroupScope(ctx), value, src_thread_id);
     }
@@ -114,6 +141,9 @@ Id ShuffleRelative(EmitContext& ctx, Id value, Id delta, Id src_thread_id, spv::
 }
 
 Id BroadcastLane(EmitContext& ctx, Id value, u32 lane) {
+    if (SmallSubgroups(ctx)) {
+        lane = std::min(lane, ctx.profile.max_subgroup_size - 1);
+    }
     Id result{
         ctx.OpGroupNonUniformBroadcast(ctx.U32[1], SubgroupScope(ctx), value, ctx.Const(lane))};
     if (!ctx.profile.warp_size_potentially_larger_than_guest) {
@@ -268,7 +298,7 @@ Id EmitShuffleUp(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clamp,
     const Id thread_id{EmitLaneId(ctx)};
     const Id max_thread_id{GetMaxThreadId(ctx, thread_id, clamp, segmentation_mask)};
     const Id src_thread_id{ctx.OpISub(ctx.U32[1], thread_id, delta)};
-    const Id in_range{ctx.OpSGreaterThanEqual(ctx.U1, src_thread_id, max_thread_id)};
+    const Id in_range{InSubgroup(ctx, ctx.OpSGreaterThanEqual(ctx.U1, src_thread_id, max_thread_id), src_thread_id)};
 
     SetInBoundsFlag(inst, in_range);
     const Id shuffled{ShuffleRelative(ctx, value, delta, src_thread_id,
@@ -286,7 +316,7 @@ Id EmitShuffleDown(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id clam
     const Id thread_id{EmitLaneId(ctx)};
     const Id max_thread_id{GetMaxThreadId(ctx, thread_id, clamp, segmentation_mask)};
     const Id src_thread_id{ctx.OpIAdd(ctx.U32[1], thread_id, delta)};
-    const Id in_range{ctx.OpSLessThanEqual(ctx.U1, src_thread_id, max_thread_id)};
+    const Id in_range{InSubgroup(ctx, ctx.OpSLessThanEqual(ctx.U1, src_thread_id, max_thread_id), src_thread_id)};
 
     SetInBoundsFlag(inst, in_range);
     const Id shuffled{ShuffleRelative(ctx, value, delta, src_thread_id,
@@ -327,7 +357,7 @@ Id EmitShuffleButterfly(EmitContext& ctx, IR::Inst* inst, Id value, Id index, Id
     const Id thread_id{EmitLaneId(ctx)};
     const Id max_thread_id{GetMaxThreadId(ctx, thread_id, clamp, segmentation_mask)};
     const Id src_thread_id{ctx.OpBitwiseXor(ctx.U32[1], thread_id, mask)};
-    const Id in_range{ctx.OpSLessThanEqual(ctx.U1, src_thread_id, max_thread_id)};
+    const Id in_range{InSubgroup(ctx, ctx.OpSLessThanEqual(ctx.U1, src_thread_id, max_thread_id), src_thread_id)};
 
     SetInBoundsFlag(inst, in_range);
     const Id shuffled{ctx.OpGroupNonUniformShuffleXor(ctx.U32[1], SubgroupScope(ctx), value, mask)};

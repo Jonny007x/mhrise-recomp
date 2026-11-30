@@ -363,6 +363,9 @@ static inline bool IsTexturePixelFormatIntegerCached(Environment& env,
     if (IsAttributeHandle(cbuf)) {
         return false;
     }
+    if (env.IsTexturePixelFormatIntegerAt(cbuf.index, cbuf.offset)) {
+        return true;
+    }
     return env.IsTexturePixelFormatInteger(GetTextureHandleCached(env, cbuf));
 }
 

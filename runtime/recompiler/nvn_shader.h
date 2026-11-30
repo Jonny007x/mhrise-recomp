@@ -79,6 +79,11 @@ struct Options {
     // Eden quita las barreras de grupo (BAR) dentro de control de flujo condicional; con esto se dejan (correcto si el
     // flujo es uniforme en el grupo, como un bucle con el mismo número de vueltas para todos).
     bool keep_conditional_barriers = false;
+    // Textures and images whose handle, at (cbuf_index << 16 | cbuf_offset), the game binds to an integer format
+    // (R32UI…). NVN only knows the handle when drawing, so the runtime says which ones it has seen (program.cpp);
+    // Eden then declares them with an integer type. As floats, ARM's driver read and wrote nothing through them.
+    const uint32_t* integer_handles = nullptr;
+    uint32_t integer_handles_count = 0;
     uint32_t workgroup[3] = {1, 1, 1};
     // Bindless de los uniform buffers del juego: arrays con índice dinámico contados hasta el final del cbuf (64 KB), con
     // la máscara y el sampler fijo del handle, y movidos al set 1. Sin esto (<datos>/no_bindless_arrays al traducir), como

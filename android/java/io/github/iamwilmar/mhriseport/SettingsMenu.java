@@ -1023,10 +1023,10 @@ final class SettingsMenu {
                     new String[] {tr("Auto", "自动"), tr("On", "开"), tr("Off", "关")}, new String[] {null, "count_check", "no_count_check"});
         if (gpu.mali())
             exclusive(tr("Subgroups under 32", "小于 32 的子组"),
-                    tr("Subgroup operations on GPUs whose subgroups are under 32 (Mali: 16). Auto: on with PanVK and with "
-                            + "ARM's driver on GPUs without draw-indirect-count (Dimensity 720), where the ground goes "
-                            + "missing without them; off with newer ARM drivers, where they stalled the GPU. Quad swaps for the game's derivatives stay on "
-                            + "either way.", "在小于 32 通道的子组上使用子组操作。自动模式对 PanVK 及缺少 draw-indirect-count 的 ARM 驱动启用，以避免地面消失；新版 ARM 驱动上关闭以防 GPU 停滞。计算导数用的四元组交换始终启用。") + next,
+                    tr("Subgroup operations on GPUs whose subgroups are under 32 (Mali: 16). Auto: on with PanVK; off with "
+                            + "ARM's drivers, where they stalled the GPU on newer ones and left scenes unlit on older ones "
+                            + "(Dimensity 720), which only get them back with GPU occlusion culling turned on. Quad swaps for "
+                            + "the game's derivatives stay on either way.", "在小于 32 通道的子组上使用子组操作。自动模式对 PanVK 启用；ARM 驱动上关闭（新版会导致 GPU 停滞，旧版如天玑 720 会导致场景缺少光照），旧版仅在开启 GPU 遮挡剔除时启用。计算导数用的四元组交换始终启用。") + next,
                     new String[] {tr("Auto", "自动"), tr("On", "开"), tr("Off", "关")}, new String[] {null, "short_subgroups", "no_short_subgroups"});
         header(tr("Driver workarounds", "驱动兼容选项"));
         if (gpu.adreno()) {

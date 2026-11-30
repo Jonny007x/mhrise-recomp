@@ -26,6 +26,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "nnsdk/ini.h"
 #include "nnsdk/nvn/commands.h"
 #include "nnsdk/nvn/count_check.h"
 #include "nnsdk/nvn/nvn.h"
@@ -262,6 +263,39 @@ int uniform_barrier_entry(uint64_t print) {
 // Clave de la caché: todo lo que decide la traducción. El código hasta sus constantes (lo que hay tras ellas no es del
 // programa), las constantes que se le dan (c1), las opciones (las del dispositivo y los interruptores incluidos) y las
 // listas y variables de depuración que la cambian. Sin sección de control no se sabe dónde acaba el código: sin clave.
+// Texture handles each shader reads from places the game binds to integer formats (nvnshader::Options::integer_handles),
+// as the executor sees them (note_integer_texture). Kept in <data>/integer_textures.txt, one "print cbuf offset" in hex
+// per line, so the next start translates those shaders with them.
+std::mutex g_integer_mutex;
+std::unordered_map<uint64_t, std::vector<uint32_t>> g_integer_handles;
+bool g_integer_loaded = false;
+
+std::string integer_file() { return nnsdk::ini::data_dir() + "/integer_textures.txt"; }
+
+void load_integer_handles() {  // (with g_integer_mutex held)
+    if (g_integer_loaded) return;
+    g_integer_loaded = true;
+    FILE* f = fopen(integer_file().c_str(), "r");
+    if (!f) return;
+    unsigned long long print;
+    unsigned index, offset;
+    size_t n = 0;
+    while (fscanf(f, "%llx %x %x", &print, &index, &offset) == 3) {
+        std::vector<uint32_t>& list = g_integer_handles[print];
+        const uint32_t at = index << 16 | (offset & 0xffff);
+        if (std::find(list.begin(), list.end(), at) == list.end()) list.push_back(at), n++;
+    }
+    fclose(f);
+    NVN_LOG("integer textures: %zu handles in %zu shaders\n", n, g_integer_handles.size());
+}
+
+std::vector<uint32_t> integer_handles(uint64_t print) {
+    std::lock_guard lock(g_integer_mutex);
+    load_integer_handles();
+    auto it = g_integer_handles.find(print);
+    return it == g_integer_handles.end() ? std::vector<uint32_t>{} : it->second;
+}
+
 bool translation_key(const nvn::ProgramStage& stage, size_t bound, const nvnshader::Options& o, bool keep_barriers,
                      nvn::spirv_cache::Key& key) {
     const size_t n = code_length(stage);
@@ -291,6 +325,10 @@ bool translation_key(const nvn::ProgramStage& stage, size_t bound, const nvnshad
     if (o.broken_pack_half) h.u32(0x48414C34);  // (only where it's on; 4: integer packing, F2F.F16.F32 and the point size)
     if (o.demote_reorder) h.u32(0x44454D4F);  // (only where it's on: other GPUs keep their keys)
     if (o.warp_barriers) h.u32(0x57415250);  // (only where it's on: other GPUs keep their keys)
+    if (o.integer_handles_count) {  // (only shaders with some: the rest keep their keys)
+        h.u32(0x494E5448);
+        for (uint32_t k = 0; k < o.integer_handles_count; k++) h.u32(o.integer_handles[k]);
+    }
     if (!o.multi_viewport) h.u32(0x4D56);  // (solo sin multiViewport: las claves de siempre no cambian)
     h.u32(o.shared_to_local);
     h.u32(o.optimize_stages);
@@ -372,6 +410,9 @@ bool translate_stage(nvn::ProgramStage& out, uint64_t previous_stores = ~0ull, i
     const bool compute = magic == nvnshader::kNvnComputeCodeMagic;
     const uint64_t print = code_print(out, bound);
     out.print = print;
+    const std::vector<uint32_t> integers = integer_handles(print);
+    options.integer_handles = integers.data();
+    options.integer_handles_count = static_cast<uint32_t>(integers.size());
     {
         std::lock_guard lock(g_prints_mutex);
         g_prints.insert(print);
@@ -406,8 +447,10 @@ bool translate_stage(nvn::ProgramStage& out, uint64_t previous_stores = ~0ull, i
             return driver.driverID == VK_DRIVER_ID_MESA_PANVK;
         }();
         // El driver de ARM sin draw-indirect-count (Dimensity 720): sin ellas el culling de la GPU da cuentas malas y,
-        // con exact draw counts, faltaba el suelo; con ellas salía bien. Ahí también por defecto.
-        const bool old_arm = !c->draw_indexed_indirect_count && c->props.vendorID == 0x13B5;
+        // con exact draw counts, faltaba el suelo; con ellas salía bien. That culling is off on Mali now (game_tweaks.cpp),
+        // and with them that driver lit scenes by their glowing parts only (the forward pass's light lists came out
+        // empty): so there they come with the culling only, when gpu_occlusion turns it back on.
+        const bool old_arm = !c->draw_indexed_indirect_count && c->props.vendorID == 0x13B5 && NVN_FLAG("gpu_occlusion");
         const bool short_ok = NVN_FLAG("short_subgroups") || ((panvk || old_arm) && !NVN_FLAG("no_short_subgroups"));
         if (options.subgroup_size < 32 && !short_ok) {
             static bool logged = false;
@@ -727,6 +770,22 @@ bool translate_stage(nvn::ProgramStage& out, uint64_t previous_stores = ~0ull, i
 }  // namespace
 
 nvn::Program* nvn::find_program(const void* program) { return g_programs.get(program); }
+
+bool nvn::note_integer_texture(uint64_t print, uint32_t cbuf_index, uint32_t cbuf_offset) {
+    const uint32_t at = cbuf_index << 16 | (cbuf_offset & 0xffff);
+    std::lock_guard lock(g_integer_mutex);
+    load_integer_handles();
+    std::vector<uint32_t>& list = g_integer_handles[print];
+    if (std::find(list.begin(), list.end(), at) != list.end()) return false;
+    list.push_back(at);
+    if (FILE* f = fopen(integer_file().c_str(), "a")) {
+        fprintf(f, "%016llx %x %x\n", static_cast<unsigned long long>(print), cbuf_index, cbuf_offset);
+        fclose(f);
+    }
+    NVN_LOG("shader %016llx: c%u[0x%x] is an integer texture, translated as one from the next start\n",
+            static_cast<unsigned long long>(print), cbuf_index, cbuf_offset);
+    return true;
+}
 
 namespace {
 
