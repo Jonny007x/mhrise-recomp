@@ -683,6 +683,13 @@ void on_player_update(uintptr_t context, uintptr_t manager) {
         p.pending.fetch_or(pending);
         return;
       }
+      if (auto *old = resident_vm.get()) {  // (Quest Loader's quests out of the game's dictionary first)
+        if (lua_getglobal(old, "__quest_loader_unload") == LUA_TFUNCTION) {
+          if (lua_pcall(old, 0, 0, 0) != LUA_OK)
+            lua_pop(old, 1);
+        } else
+          lua_pop(old, 1);
+      }
       mod_lua::reset_callbacks();
       mod_lua::select_event_state(nullptr, nullptr);
       mod_lua::rollback(resident_vm.get(), 0);

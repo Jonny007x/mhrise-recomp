@@ -46,6 +46,8 @@ final class SettingsMenu {
             DIM = 0xFFB09C84, RED = 0xFFB0221E, GREEN = 0xFF508E36;
 
     private static int section = 0;  // last one opened (for the life of the process)
+    private static boolean questsOpen;  // Mods & cheats shows Custom quests
+    private static String questPack;    // ...and in it this pack's quests (its folder's name without the '#')
 
     private final GameActivity activity;
     private final Controls cfg;
@@ -161,6 +163,8 @@ final class SettingsMenu {
             b.setBackground(plate(on ? 0xFF3E2616 : ROW, on ? 2 : 1, 2));
             b.setOnClickListener(v -> {
                 section = k;
+                questsOpen = false;
+                questPack = null;
                 build();
                 scroll.scrollTo(0, 0);
             });
@@ -1998,6 +2002,10 @@ final class SettingsMenu {
     }
 
     private void buildMods() {
+        if (questsOpen && folder != null) {
+            buildQuests();
+            return;
+        }
         header(tr("Mods", "MOD"));
         if (GameActivity.luaBuild(activity)) {
             action(tr("MOD UI", "MOD 界面"), tr("Open script controls.", "打开 MOD 脚本的控制界面。"), () -> {
@@ -2060,6 +2068,20 @@ final class SettingsMenu {
                     })));
         }
 
+        header(tr("Custom quests", "自定义任务"));
+        List<QuestPacks.Pack> packs = QuestPacks.list(folder);
+        int quests = 0, on = 0;
+        for (QuestPacks.Pack p : packs)
+            for (QuestPacks.Quest q : p.quests) {
+                quests++;
+                if (p.on && q.on) on++;
+            }
+        action(tr("Quest Loader", "任务加载器"),
+                packs.isEmpty() ? tr("Custom quests made for Quest Loader (.json files), added from the files, an archive or a "
+                        + "folder. None yet.", "为 Quest Loader 制作的自定义任务（.json 文件），可从文件、压缩包或文件夹添加。目前没有。")
+                        : quests + tr(" quest(s) in ", " 个任务，") + packs.size() + tr(" pack(s), ", " 个任务包，") + on + tr(" on.", " 个已开启。"),
+                () -> openQuests(null));
+
         String buildId = ModFiles.buildId(folder);
         header(tr("Cheats", "金手指"));
         note(buildId != null
@@ -2091,6 +2113,117 @@ final class SettingsMenu {
             if (other > 0) note(m.name + ": " + other + tr(" cheat file(s) for another game version, not used.", "个其他游戏版本的金手指文件已跳过。"));
         }
         if (!any) note(tr("No cheats yet. Add a cheat file, or a mod with a cheats folder.", "尚无金手指。可添加金手指文件，或包含 cheats 目录的 MOD。"));
+    }
+
+    private void openQuests(String pack) {
+        questsOpen = true;
+        questPack = pack;
+        build();
+        scroll.scrollTo(0, 0);
+    }
+
+    // Quests load with the scripts: the runtime reloads them in place, else (no runtime yet) the next start does
+    private void questsChanged() {
+        activity.modsChanged(false, true);
+        build();
+    }
+
+    // Mods & cheats → Custom quests (QuestPacks): the packs, or one pack's quests
+    private void buildQuests() {
+        List<QuestPacks.Pack> packs = QuestPacks.list(folder);
+        QuestPacks.Pack open = null;
+        for (QuestPacks.Pack p : packs)
+            if (p.name.equals(questPack)) open = p;
+        if (open != null) {
+            buildQuestPack(open);
+            return;
+        }
+        questPack = null;
+        action(tr("‹ Back to mods", "‹ 返回 MOD"), tr("Mods & cheats.", "MOD 与金手指。"), () -> {
+            questsOpen = false;
+            build();
+            scroll.scrollTo(0, 0);
+        });
+        header(tr("Custom quests", "自定义任务"));
+        if (activity.restartPending)
+            action(tr("Restart to apply your changes", "重启以应用更改"),
+                    tr("The scripts aren't running yet, so the quests load when the game starts.", "脚本尚未运行，任务将在游戏启动时加载。"), this::askRestart);
+        note(tr("Quest Loader is built in: quests made for it on PC (.json files) work as they are. Each import is a pack; "
+                + "a .json goes in by what it holds, a quest or a spawn (placed in spawn/stage for you), and any other .json "
+                + "is left out. Changes here apply at once (the scripts reload), or at the next start before the scripts "
+                + "run; the MOD UI's Quest Loader section does the same while you play, as the PC window does. Quests that monster mods "
+                + "ship inside their own folders load with those mods and aren't listed here.",
+                "已内置 Quest Loader：PC 版的任务文件（.json）可直接使用。每次导入为一个任务包；程序按内容识别 .json：任务或刷怪点"
+                + "（自动放入 spawn/stage），其他 .json 不会导入。此处的更改立即生效（脚本重新加载），脚本运行前则在下次启动时生效；"
+                + "MOD 界面的 Quest Loader 栏可在游戏中即时开关、重新加载任务，与 PC 版窗口相同。怪物 MOD 自带的任务随该 MOD 加载，不在此列出。"));
+        flag(tr("Quest Loader in the MOD UI", "MOD 界面中的 Quest Loader"),
+                tr("A Quest Loader section in the MOD UI, like the PC plugin's window: Reload Quests, each quest on or off "
+                        + "at once, and the Quest Exporter (a game quest saved as a quest file, in exported_quests in the game "
+                        + "folder). Off: none of it runs unless there are quests. Takes effect on the next start.",
+                        "在 MOD 界面中显示 Quest Loader 栏，与 PC 插件窗口相同：重新加载任务、即时开关单个任务，以及任务导出（将游戏任务"
+                        + "保存为任务文件，位于游戏目录的 exported_quests）。关闭后，没有任务时不会运行。下次启动生效。"),
+                "no_quest_loader_ui", true);
+        action(tr("Add quest files or archives", "添加任务文件或压缩包"),
+                tr("One or more .json files, or a zip, 7z, RAR or TAR with them inside (in any folders). Everything picked "
+                        + "together makes one pack.", "选择一个或多个 .json 文件，或包含它们的 zip、7z、RAR、TAR 压缩包（任意目录结构）。一次选择的内容组成一个任务包。"),
+                () -> {
+                    dialog.dismiss();
+                    activity.importQuests(false);
+                });
+        action(tr("Add a folder", "添加文件夹"),
+                tr("A folder with quest files, its subfolders too (spawn/stage and the like). It becomes one pack.",
+                        "包含任务文件的文件夹（含子文件夹，如 spawn/stage），作为一个任务包导入。"),
+                () -> {
+                    dialog.dismiss();
+                    activity.importQuests(true);
+                });
+        java.util.Map<Long, List<String>> clashes = QuestPacks.clashes(packs);
+        for (java.util.Map.Entry<Long, List<String>> e : clashes.entrySet())
+            note(tr("Quest ", "任务 ") + e.getKey() + tr(" is in ", " 同时存在于 ") + android.text.TextUtils.join(", ", e.getValue())
+                    + tr(": only one of them reaches the counter. Turn the others off.", "：只有一个会出现在柜台，请关闭其他。"));
+        if (packs.isEmpty()) note(tr("No quest packs yet.", "尚无任务包。"));
+        for (QuestPacks.Pack p : packs) {
+            int on = 0;
+            for (QuestPacks.Quest q : p.quests) if (q.on) on++;
+            String what = p.quests.size() + tr(" quest(s), ", " 个任务，") + on + tr(" on", " 个开启")
+                    + (p.spawns > 0 ? ", " + p.spawns + tr(" spawn file(s)", " 个刷怪点文件") : "");
+            toggle(p.name, what + tr(". Turns the whole pack on or off.", "。开启或关闭整个任务包。"), () -> p.on ? 1 : 0, v -> {
+                if (!QuestPacks.setOn(p, v != 0))
+                    android.widget.Toast.makeText(activity, tr("Couldn't rename ", "无法重命名 ") + p.dir.getName(),
+                            android.widget.Toast.LENGTH_LONG).show();
+                questsChanged();
+            });
+            action(tr("    Quests in ", "    任务包内容：") + p.name, tr("Each quest on or off, or remove the pack.", "单独开启或关闭任务，或移除任务包。"),
+                    () -> openQuests(p.name));
+        }
+    }
+
+    private void buildQuestPack(QuestPacks.Pack p) {
+        action(tr("‹ All quest packs", "‹ 全部任务包"), tr("Custom quests.", "自定义任务。"), () -> openQuests(null));
+        header(p.name);
+        if (activity.restartPending)
+            action(tr("Restart to apply your changes", "重启以应用更改"),
+                    tr("The scripts aren't running yet, so the quests load when the game starts.", "脚本尚未运行，任务将在游戏启动时加载。"), this::askRestart);
+        toggle(tr("This pack", "此任务包"), tr("Off: none of its quests or spawns load.", "关闭后其中的任务和刷怪点都不会加载。"),
+                () -> p.on ? 1 : 0, v -> {
+                    QuestPacks.setOn(p, v != 0);
+                    questsChanged();
+                });
+        note(p.dir.getPath() + (p.spawns > 0 ? tr(". Spawn files: ", "。刷怪点文件：") + p.spawns + tr(", in spawn/stage.", "，位于 spawn/stage。") : "."));
+        for (QuestPacks.Quest q : p.quests)
+            toggle("[" + q.id + "] " + q.name, q.file.getName(), () -> q.on ? 1 : 0, v -> {
+                if (!QuestPacks.setOn(q, v != 0))
+                    android.widget.Toast.makeText(activity, tr("Couldn't rename ", "无法重命名 ") + q.file.getName(),
+                            android.widget.Toast.LENGTH_LONG).show();
+                questsChanged();
+            });
+        action(tr("Remove this pack", "移除此任务包"), tr("Deletes the pack's folder and its files.", "删除该任务包的目录及其文件。"),
+                () -> dropDown(tr("Delete ", "删除 ") + p.name + "?", new String[] {tr("Keep it", "保留"), tr("Delete it", "删除")}, -1, k -> {
+                    if (k == 1 && QuestPacks.delete(p)) {
+                        questPack = null;
+                        questsChanged();
+                    } else build();
+                }));
     }
 
     // ---- rows -----------------------------------------------------------------------------------------------------------

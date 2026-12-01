@@ -4,11 +4,14 @@
 // custom spawns (quests/spawn/stage) answer EnemyManager when the game has no spawn of that name.
 //
 // The files: reframework/quests/*.json, as Quest Loader reads them, and reframework/data/quests/*.json, where newer
-// monster mods ship theirs. A mod folder's reframework counts like the app's own.
+// monster mods ship theirs. A mod folder's reframework counts like the app's own. And the quest packs the menu adds
+// (Mods → Custom quests): <data>/quests/<pack>/*.json with their spawns in spawn/stage. A pack whose folder starts
+// with '#' is off, and so is a single quest renamed to .json.off.
 
 #include "loader/quest_loader.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <strings.h>
 #include <fstream>
@@ -20,6 +23,7 @@
 
 #include "loader/imports.h"
 #include "loader/lua_data.h"
+#include "nnsdk/ini.h"
 
 namespace fs = std::filesystem;
 
@@ -27,7 +31,7 @@ namespace mod_lua {
 namespace {
 
 constexpr char kScript[] = R"lua(
-local quest_files, spawn_files, language = ...
+local quest_files, spawn_files, language, reread, export_dir, show_ui = ...
 
 -- QuestText values getQuestTextCore is asked for, and the quest file's names for them
 local TEXT_FIELDS = {[0] = "Name", [1] = "Client", [2] = "Description", [3] = "Target", [4] = "Fail"}
@@ -36,9 +40,12 @@ local NORMAL, TOUR, ARENA, RAMPAGE, TRAINING, KYOUSEI = 1 | 2 | 4 | 8 | 16 | 128
 
 local quests, ids, spawns = {}, {}, {}
 local failed = {}
+local originals = {}  -- the game's own quest each replacement stands in for, by ID
 
+local reasons = {}  -- why each failed file failed, for the MOD UI
 local function warn(what, err)
     failed[#failed + 1] = what
+    reasons[what] = tostring(err)
     log.error("[quests] " .. what .. ": " .. tostring(err))
 end
 
@@ -56,6 +63,15 @@ local function array(type_name, values)
     local a = sdk.create_managed_array(type_name, #values)
     for i, v in ipairs(values) do a[i - 1] = v end
     return a
+end
+
+-- A new object of the type. The game's QuestData has no constructor the reflection can call (Activator answers nil),
+-- so then it's allocated plainly, as Quest Loader on PC makes all of them
+local function new_object(type_name)
+    local o = sdk.create_instance(type_name)
+    if o == nil then o = sdk.create_instance(type_name, true) end
+    if o == nil then error("can't create " .. type_name) end
+    return o
 end
 
 local function set(object, field, value)
@@ -184,7 +200,7 @@ local function build_rampage(rampage, data)
     set(rampage, "_Attr", data.QuestAttr)
     local waves = {}
     for i, wave in ipairs(data.Waves or {}) do
-        local w = sdk.create_instance("snow.quest.HyakuryuQuestData.WaveData")
+        local w = new_object("snow.quest.HyakuryuQuestData.WaveData")
         set(w, "_BossEm", wave.BossMonster)
         set(w, "_BossSubType", wave.BossSubType)
         set(w, "_OrderTblNo", wave.OrderTable)
@@ -212,15 +228,15 @@ end
 local function build(file)
     local id = file.QuestID
     local text = file.QuestText
-    local normal = sdk.create_instance("snow.quest.NormalQuestData.Param")
-    local enemy = sdk.create_instance("snow.quest.NormalQuestDataForEnemy.Param")
+    local normal = new_object("snow.quest.NormalQuestData.Param")
+    local enemy = new_object("snow.quest.NormalQuestDataForEnemy.Param")
     normal:set_field("_QuestNo", id)
     normal:set_field("_DbgName", text and text.DebugName or "")
     normal:set_field("_DbgClient", text and text.DebugClient or "")
     normal:set_field("_DbgContent", text and text.DebugDescription or "")
     if file.QuestData then build_normal(normal, file.QuestData, id) end
     if file.EnemyData then build_enemy(enemy, file.EnemyData) end
-    local quest = sdk.create_instance("snow.quest.QuestData")
+    local quest = new_object("snow.quest.QuestData")
     quest:call("set_RawNormal", normal)
     quest:call("set_RawEnemy", enemy)
     local data = file.QuestData or {}
@@ -228,7 +244,7 @@ local function build(file)
                untitled = {Name = "Quest " .. id, Client = "", Description = "", Target = "", Fail = ""},
                level = data.QuestLevel or -1, enemy = data.EnemyLevel or -1}
     if file.RampageData and file.RampageData.Seed then
-        local rampage = sdk.create_instance("snow.quest.HyakuryuQuestData")
+        local rampage = new_object("snow.quest.HyakuryuQuestData")
         build_rampage(rampage, file.RampageData)
         quest:call("set_Hyakuryu", rampage)
         q.rampage = true
@@ -237,47 +253,85 @@ local function build(file)
     return q
 end
 
-for _, f in ipairs(quest_files) do
-    local ok, err = pcall(function()
-        local file = json.load_string(f.text)
-        if type(file) ~= "table" or not file.QuestID then error("no QuestID: not a quest file") end
-        local id = math.tointeger(file.QuestID)
-        if not quests[id] then ids[#ids + 1] = id end
-        quests[id] = build(file)
-    end)
-    if not ok then warn(f.name, err) end
-end
-for _, f in ipairs(spawn_files) do
-    local ok, err = pcall(function()
-        local file = json.load_string(f.text)
-        if type(file) ~= "table" or not file.Setters then error("no Setters: not a spawn file") end
-        spawns[#spawns + 1] = file
-    end)
-    if not ok then warn(f.name, err) end
-end
-if #ids == 0 and #spawns == 0 then
-    return #failed > 0 and ("Quest Loader: nothing added; failed: " .. table.concat(failed, ", ")) or nil
+-- Every quest and spawn file, built anew (at start and on Reload Quests). A file of a pack that's turned off in the
+-- menu (.json.off) is still read, so the MOD UI can turn its quest on.
+local function load_all(qf, sf)
+    quests, ids, spawns, failed, reasons = {}, {}, {}, {}, {}
+    for _, f in ipairs(qf) do
+        local ok, err = pcall(function()
+            local file = json.load_string(f.text)
+            if type(file) ~= "table" or not file.QuestID then error("no QuestID: not a quest file") end
+            local id = math.tointeger(file.QuestID)
+            local q = build(file)
+            q.id, q.path, q.source, q.on = id, f.path, f.source, f.on
+            if not quests[id] or (q.on and not quests[id].on) then
+                if not quests[id] then ids[#ids + 1] = id end
+                quests[id] = q
+            end
+        end)
+        if not ok then warn(f.name, err) end
+    end
+    table.sort(ids)
+    for _, f in ipairs(sf) do
+        local ok, err = pcall(function()
+            local file = json.load_string(f.text)
+            if type(file) ~= "table" or not file.Setters then error("no Setters: not a spawn file") end
+            spawns[#spawns + 1] = file
+        end)
+        if not ok then warn(f.name, err) end
+    end
 end
 
 local manager = sdk.get_managed_singleton("snow.QuestManager")
+local function dictionary()
+    manager = manager or sdk.get_managed_singleton("snow.QuestManager")
+    return manager and manager:get_field("_QuestDataDictionary")
+end
+
+local function is_ours(object)
+    if not object then return false end
+    local address = object:get_address()
+    for _, id in ipairs(ids) do
+        if quests[id].object:get_address() == address then return true end
+    end
+    return false
+end
 
 -- Into the dictionary the game looks quests up in. A quest the game already has is replaced (Quest Loader's
--- replacement quests); its own text stays unless the file brings some.
-local function install()
-    local dict = manager and manager:get_field("_QuestDataDictionary")
-    if not dict then return false end
-    for _, id in ipairs(ids) do
-        local q = quests[id]
-        if dict:call("ContainsKey", id) then
-            local current = dict:call("get_Item", id)
-            if current and current:get_address() ~= q.object:get_address() then q.replaces = true end
-        end
-        dict:call("set_Item", id, q.object)
+-- replacement quests); its own text stays unless the file brings some, and it comes back when the quest is off.
+local function put(dict, q)
+    if dict:call("ContainsKey", q.id) then
+        local current = dict:call("get_Item", q.id)
+        if current and not is_ours(current) then originals[q.id] = current end
     end
+    q.replaces = originals[q.id] ~= nil
+    if q.on then
+        dict:call("set_Item", q.id, q.object)
+    elseif originals[q.id] then
+        dict:call("set_Item", q.id, originals[q.id])
+    elseif dict:call("ContainsKey", q.id) and is_ours(dict:call("get_Item", q.id)) then
+        dict:call("Remove", q.id)
+    end
+end
+
+local function install()
+    local dict = dictionary()
+    if not dict then return false end
+    for _, id in ipairs(ids) do put(dict, quests[id]) end
     return true
 end
 
-local hooked, missing = 0, {}
+-- Before a reload: the dictionary as the game had it
+local function uninstall()
+    local dict = dictionary()
+    if not dict then return end
+    for _, id in ipairs(ids) do
+        if originals[id] then dict:call("set_Item", id, originals[id])
+        elseif dict:call("ContainsKey", id) and is_ours(dict:call("get_Item", id)) then dict:call("Remove", id) end
+    end
+end
+
+local hooked, missing, hooks_done = 0, {}, false
 local function hook(type_name, method_name, pre, post)
     local t = sdk.find_type_definition(type_name)
     local m = t and t:get_method(method_name)
@@ -295,11 +349,15 @@ end
 
 local function store() return thread.get_hook_storage() end
 
-if #ids > 0 then
-    if not install() then return "Quest Loader: QuestManager isn't up yet; quests not added" end
+-- The hooks, once there's a quest or a spawn to serve (none before: nothing runs on the game's calls then)
+local function install_hooks()
+    if hooks_done or (#ids == 0 and #spawns == 0) then return end
+    hooks_done = true
+
     -- (the game builds its dictionary again when it loads a save: the quests go back in)
     hook("snow.QuestManager", "initQuestDataDictionary", function(args)
         manager = sdk.to_managed_object(args[2]) or manager
+        originals = {}
     end, function(retval)
         install()
         return retval
@@ -312,7 +370,7 @@ if #ids > 0 then
         local this = field and sdk.to_managed_object(args[2])
         local id = this and this:call("getQuestNo")
         local q = id and quests[id]
-        if not q then return end
+        if not q or not q.on then return end
         local lang = current_language()
         if q.text[lang] == nil then q.text[lang] = pick_text(q.texts, id, lang) or false end
         local text = q.text[lang] or not q.replaces and q.untitled
@@ -330,7 +388,7 @@ if #ids > 0 then
     end, nil)
 
     local function belongs(q, menu, level)
-        if q.replaces or q.rampage or q.level ~= level then return false end
+        if not q.on or q.replaces or q.rampage or q.level ~= level then return false end
         if menu == 0 then return q.enemy == 0 and q.type & NORMAL ~= 0 end
         if menu == 2 then return q.enemy == 1 and q.type & NORMAL ~= 0 end
         if menu == 1 then return q.enemy == 2 and q.type & NORMAL ~= 0 end
@@ -367,7 +425,7 @@ if #ids > 0 then
         if not list or s.village then return retval end
         for _, id in ipairs(ids) do
             local q = quests[id]
-            if q.rampage and not q.replaces and q.type & RAMPAGE ~= 0 and
+            if q.on and q.rampage and not q.replaces and q.type & RAMPAGE ~= 0 and
                 ((s.rank == 0 and q.level >= 3) or (s.rank ~= 0 and q.level <= 2)) then
                 list:call("Add", q.object)
             end
@@ -377,27 +435,26 @@ if #ids > 0 then
 
     -- Online quests are the game's own: a loaded one is offered as a single-player quest only
     hook("snow.quest.QuestUtility", "isSingleQuest", function(args)
-        store().ours = quests[int32(args[2])] ~= nil
+        local q = quests[int32(args[2])]
+        store().ours = q ~= nil and q.on
     end, function(retval)
         if store().ours then return false end
         return retval
     end)
-end
 
-if #spawns > 0 then
     local last_setter
 
     local function set_info(setter)
         if setter.object then return setter.object end
         local lots = {}
         for i, spawn in ipairs(setter.Spawns or {}) do
-            local lot = sdk.create_instance("snow.enemy.EnemyBossInitSetData.LotInfo")
+            local lot = new_object("snow.enemy.EnemyBossInitSetData.LotInfo")
             lot:set_field("Lot", spawn.Chance or 0)
             lot:set_field("Block", spawn.Area or 0)
             lot:set_field("_ID", spawn.SubSpawn or 0)
             lots[i] = lot
         end
-        local info = sdk.create_instance("snow.enemy.EnemyBossInitSetData.SetInfo")
+        local info = new_object("snow.enemy.EnemyBossInitSetData.SetInfo")
         info:set_field("_SetName", setter.SetName or "")
         info:set_field("Info", array("snow.enemy.EnemyBossInitSetData.LotInfo", lots))
         setter.object = info
@@ -407,7 +464,7 @@ if #spawns > 0 then
     local function position(spawn)
         if spawn.object then return spawn.object end
         local c = spawn.Coordinates
-        local p = sdk.create_instance("snow.EnemyBossInitSetInfo")
+        local p = new_object("snow.EnemyBossInitSetInfo")
         p:set_field("_BlockNo", spawn.Area or 0)
         p:set_field("_UniqueID", spawn.SubSpawn or 0)
         p:set_field("_Pos", Vector3f.new(c.X or 0, c.Y or 0, c.Z or 0))
@@ -428,10 +485,10 @@ if #spawns > 0 then
     hook("snow.enemy.EnemyManager", "findBossInitSetInfo", function(args)
         local s = store()
         s.map = int32(args[4])
-        s.name = text_of(args[5])
+        s.name = #spawns > 0 and text_of(args[5]) or nil
     end, function(retval)
         last_setter = nil
-        if sdk.to_int64(retval) ~= 0 then return retval end
+        if #spawns == 0 or sdk.to_int64(retval) ~= 0 then return retval end
         local s = store()
         local quest = manager and manager:call("getQuestNo")
         for _, spawn in ipairs(spawns) do
@@ -464,43 +521,356 @@ if #spawns > 0 then
     end)
 end
 
-local summary = string.format("Quest Loader: %d quests, %d spawn files", #ids, #spawns)
-if #failed > 0 then summary = summary .. "; failed: " .. table.concat(failed, ", ") end
-if #missing > 0 then summary = summary .. "; not hooked: " .. table.concat(missing, ", ") end
-return summary
+local function summary()
+    local on = 0
+    for _, id in ipairs(ids) do if quests[id].on then on = on + 1 end end
+    local text = string.format("Quest Loader: %d quests (%d on), %d spawn files", #ids, on, #spawns)
+    if #failed > 0 then text = text .. string.format("; %d not loaded", #failed) end
+    if #missing > 0 then text = text .. "; not hooked: " .. table.concat(missing, ", ") end
+    return text
+end
+
+-- A quest on or off at once, and its file renamed (.json / .json.off) so the menu and the next start agree. A quest
+-- from a mod's own folder changes only until the next start.
+local function set_on(q, on)
+    q.on = on
+    local dict = dictionary()
+    if dict then put(dict, q) end
+    if q.path and q.source and q.source:sub(1, 5) == "pack:" then
+        local to = on and q.path:gsub("%.off$", "") or q.path .. ".off"
+        if to ~= q.path and os.rename(q.path, to) then q.path = to end
+    end
+end
+
+-- Quest Loader's Reload Quests: a quest being played is cancelled first, as on PC
+local function reload()
+    pcall(function()
+        if manager and manager:call("isActiveQuest") then manager:call("questCancel") end
+    end)
+    uninstall()
+    originals = {}
+    local qf, sf = reread()
+    load_all(qf, sf)
+    install()
+    install_hooks()
+    log.info("[quests] " .. summary())
+end
+
+-- ---- Quest Exporter: a quest of the game (or a loaded one) as a quest file, as Quest Loader's exporter writes them ----
+
+-- A value from a managed array or field as plain Lua: numbers, booleans and text
+local function plain(v)
+    local t = type(v)
+    if t == "number" or t == "boolean" or t == "string" or v == nil then return v end
+    for _, field in ipairs({"value__", "mValue"}) do
+        local ok, n = pcall(function() return v:get_field(field) end)
+        if ok and n ~= nil then return n end
+    end
+    local ok, text = pcall(function() return v:call("ToString") end)
+    if ok then return tonumber(text) or text end
+    return nil
+end
+
+local function values(object, field)
+    local a = object and object:get_field(field)
+    local out = {}
+    if not a then return out end
+    local ok, list = pcall(function() return a:get_elements() end)
+    for i, v in ipairs(ok and list or {}) do out[i] = plain(v) end
+    return out
+end
+
+local function rows(object, columns)
+    local cols, n = {}, 0
+    for key, field in pairs(columns) do
+        cols[key] = values(object, field)
+        n = math.max(n, #cols[key])
+    end
+    local out = {}
+    for i = 1, n do
+        local row = {}
+        for key in pairs(columns) do row[key] = cols[key][i] end
+        out[i] = row
+    end
+    return out
+end
+
+local function get(object, field)
+    local ok, v = pcall(function() return object:get_field(field) end)
+    return ok and plain(v) or nil
+end
+
+local function export_quest(id)
+    local dict = dictionary()
+    if not dict or not dict:call("ContainsKey", id) then return nil, "no quest " .. id .. " in the game" end
+    local quest = dict:call("get_Item", id)
+    local normal, enemy = quest:call("get_RawNormal"), quest:call("get_RawEnemy")
+    local file = {QuestID = id}
+    local info = {Language = current_language()}
+    for n, key in pairs(TEXT_FIELDS) do
+        local ok, text = pcall(function() return quest:call("getQuestText", n, nil) end)
+        info[key] = ok and text and tostring(text) or ""
+    end
+    file.QuestText = {QuestInfo = {info}, FallbackLanguage = info.Language,
+                      DebugName = normal and get(normal, "_DbgName") or "",
+                      DebugClient = normal and get(normal, "_DbgClient") or "",
+                      DebugDescription = normal and get(normal, "_DbgContent") or ""}
+    if normal then
+        local d = {QuestType = get(normal, "_QuestType"), QuestLevel = get(normal, "_QuestLv"),
+                   EnemyLevel = get(normal, "_EnemyLv"), Map = get(normal, "_MapNo"),
+                   BaseTime = get(normal, "_BaseTime"), TimeVariation = get(normal, "_TimeVariation"),
+                   TimeLimit = get(normal, "_TimeLimit"), Carts = get(normal, "_QuestLife"),
+                   QuestConditions = values(normal, "_OrderType"), TargetTypes = values(normal, "_TargetType"),
+                   TargetMonsters = values(normal, "_TgtEmType"), TargetItemIds = values(normal, "_TgtItemId"),
+                   TargetAmounts = values(normal, "_TgtNum"),
+                   Monsters = rows(normal, {Id = "_BossEmType", SpawnCondition = "_BossSetCondition",
+                                            SpawnParam = "_BossSetParam"}),
+                   ExtraMonsterCount = get(normal, "_InitExtraEmNum"), SwapExitRide = get(normal, "_IsSwapExitMarionette"),
+                   SwapFrequencies = values(normal, "_SwapEmRate"), SwapConditions = values(normal, "_SwapSetCondition"),
+                   SwapParams = values(normal, "_SwapSetParam"), SwapExitTimes = values(normal, "_SwapExitTime"),
+                   SwapStopType = get(normal, "_SwapStopType"), SwapStopParam = get(normal, "_SwapStopParam"),
+                   SwapExecType = get(normal, "_SwapExecType"),
+                   Reward = {Zenny = get(normal, "_RemMoney"), Points = get(normal, "_RemVillagePoint"),
+                             HRP = get(normal, "_RemRankPoint")},
+                   SupplyTable = get(normal, "_SupplyTbl"), Icons = values(normal, "_Icon"),
+                   Tutorial = get(normal, "_IsTutorial"), FromNpc = get(normal, "_IsFromNpc"),
+                   ArenaParam = {FenceDefaultActive = get(normal, "_FenceDefaultActive"),
+                                 FenceUptime = get(normal, "_FenceActiveSec"),
+                                 FenceInitialDelay = get(normal, "_FenceDefaultWaitSec"),
+                                 FenceCooldown = get(normal, "_FenceReloadSec"), Pillars = values(normal, "_IsUsePillar")},
+                   AutoMatchHR = get(normal, "_AutoMatchHR"), BattleBGMType = get(normal, "_BattleBGMType"),
+                   ClearBGMType = get(normal, "_ClearBGMType")}
+        file.QuestData = d
+    end
+    if enemy then
+        file.EnemyData = {
+            SmallMonsters = {SpawnType = get(enemy, "_EmsSetNo"), HealthTable = get(enemy, "_ZakoVital"),
+                             AttackTable = get(enemy, "_ZakoAttack"), PartTable = get(enemy, "_ZakoParts"),
+                             OtherTable = get(enemy, "_ZakoOther"), MultiTable = get(enemy, "_ZakoMulti")},
+            Monsters = rows(enemy, {PathId = "_RouteNo", PartTable = "_PartsTbl", SetName = "_InitSetName",
+                                    SubType = "_SubType", HealthTable = "_VitalTbl", AttackTable = "_AttackTbl",
+                                    OtherTable = "_OtherTbl", StaminaTable = "_StaminaTbl", Size = "_Scale",
+                                    SizeTable = "_ScaleTbl", Difficulty = "_Difficulty", MultiTable = "_BossMulti",
+                                    IndividualType = "_IndividualType"})}
+    end
+    local ok, rampage = pcall(function() return quest:call("get_Hyakuryu") end)
+    if ok and rampage then
+        local waves = {}
+        local wa = rampage:get_field("_WaveData")
+        local okw, list = pcall(function() return wa:get_elements() end)
+        for i, w in ipairs(okw and list or {}) do
+            waves[i] = {BossMonster = get(w, "_BossEm"), BossSubType = get(w, "_BossSubType"),
+                        OrderTable = get(w, "_OrderTblNo"), BossMonsterNandoTable = get(w, "_BossEmNandoTblNo"),
+                        WaveMonsterNandoTable = get(w, "_WaveEmNandoTblNo"), Monsters = values(w, "_EmTable")}
+        end
+        file.RampageData = {Seed = get(rampage, "_RandomSeed"), QuestAttr = get(rampage, "_Attr"), Waves = waves,
+                            QuestLevel = get(rampage, "_QuestLv"), Map = get(rampage, "_MapNo"),
+                            Category = get(rampage, "_Category"), IsVillage = get(rampage, "_IsVillage"),
+                            BaseTime = get(rampage, "_BaseTime"), StartBlock = get(rampage, "_StartBlockNo"),
+                            EndBlock = get(rampage, "_EndBlockNo"), ExtraWaveCount = get(rampage, "_ExtraEmWaveNo"),
+                            ExtraMonsterNandoTable = get(rampage, "_ExtraEmNandoTblNo"),
+                            ApexOrderTable = get(rampage, "_NushiOrderTblNo"),
+                            WeaponUnlockTable = get(rampage, "_HmUnlockTblNo"),
+                            SubTargets = values(rampage, "_SubTarget"), SubTarget5Wave = get(rampage, "_SubTarget5WaveNo")}
+    else
+        file.RampageData = {}
+    end
+    local dir = export_dir()
+    local path = dir .. "/q" .. id .. ".json"
+    local f = io.open(path, "w")
+    if not f then return nil, "can't write " .. path end
+    f:write(json.dump_string(file, 4))
+    f:close()
+    return path
+end
+
+-- Every quest the game has: the keys of its dictionary
+local function game_quest_ids()
+    local dict = dictionary()
+    local out = {}
+    local ok = pcall(function()
+        for _, e in ipairs(dict:get_field("_entries"):get_elements()) do
+            local key = plain(e:get_field("key"))
+            local next = plain(e:get_field("hashCode"))
+            if key and next and next >= 0 and dict:call("ContainsKey", key) then out[#out + 1] = key end
+        end
+    end)
+    table.sort(out)
+    return ok and out or nil
+end
+
+load_all(quest_files, spawn_files)
+if #ids > 0 and not install() then return "Quest Loader: QuestManager isn't up yet; quests not added" end
+install_hooks()
+-- The scripts reloading (a mod or a quest pack changed): the dictionary goes back to the game's before the next run
+-- of this puts its own quests in (tdb_lua.cpp calls it)
+__quest_loader_unload = uninstall
+
+-- The MOD UI's Quest Loader section, as the window of the PC plugin: reload, each quest on or off, the exporter
+if show_ui then
+    local export_id, status = 0, ""
+    local function quest_name(q)
+        local lang = current_language()
+        if q.text[lang] == nil then q.text[lang] = pick_text(q.texts, q.id, lang) or false end
+        return ((q.text[lang] or q.untitled).Name:gsub("<[^>]*>", ""))
+    end
+    local function quest_rows(replacements)
+        for _, id in ipairs(ids) do
+            local q = quests[id]
+            if (originals[id] ~= nil) == replacements then
+                local changed, on = imgui.checkbox(string.format("[%d] %s##q%d", id, quest_name(q), id), q.on)
+                if changed then set_on(q, on) end
+            end
+        end
+    end
+    re.on_draw_ui(function()
+        if not imgui.tree_node("Quest Loader") then return end
+        if imgui.button("Reload Quests") then
+            local ok, err = pcall(reload)
+            status = ok and "Reloaded." or ("Reload failed: " .. tostring(err))
+        end
+        imgui.text(summary())
+        if imgui.tree_node("Custom Quests") then
+            quest_rows(false)
+            imgui.tree_pop()
+        end
+        if imgui.tree_node("Replacement Quests") then
+            quest_rows(true)
+            imgui.tree_pop()
+        end
+        if imgui.tree_node("Quest Exporter") then
+            local changed, value = imgui.drag_int("Quest ID", export_id, 1, 0, 9999999)
+            if changed then export_id = value end
+            if imgui.button("Export Quest") then
+                local path, err = export_quest(export_id)
+                status = path and ("Saved " .. path) or err
+            end
+            imgui.same_line()
+            if imgui.button("Export All Quests") then
+                local list = game_quest_ids()
+                if not list then status = "Couldn't list the game's quests"
+                else
+                    local saved = 0
+                    for _, id in ipairs(list) do
+                        if pcall(export_quest, id) then saved = saved + 1 end
+                    end
+                    status = string.format("Saved %d quests in %s", saved, export_dir())
+                end
+            end
+            imgui.tree_pop()
+        end
+        if #failed > 0 and imgui.tree_node(string.format("Not loaded (%d)", #failed)) then
+            for _, name in ipairs(failed) do
+                imgui.text_colored(name .. ": " .. (reasons[name] or "?"), 0xFF7080F0)
+            end
+            imgui.tree_pop()
+        end
+        if status ~= "" then imgui.text(status) end
+        imgui.tree_pop()
+    end)
+end
+
+if #ids == 0 and #spawns == 0 then
+    return #failed > 0 and ("Quest Loader: nothing added; failed: " .. table.concat(failed, ", ")) or nil
+end
+return summary()
 )lua";
 
 struct QuestFile {
-    std::string name, text;
+    std::string name, text, path, source;  // source: "pack:<name>" for the menu's packs, else the folder
+    bool on = true;
 };
 
-void read_folder(const fs::path &dir, std::vector<QuestFile> &out) {
+// Its .json files (and with off, the ones a pack has turned off: .json.off), by name
+void read_folder(const fs::path &dir, std::vector<QuestFile> &out, const std::string &source, bool off = false) {
     std::error_code ec;
     if (!fs::is_directory(dir, ec)) return;
-    std::vector<fs::path> paths;
-    for (const auto &entry : fs::directory_iterator(dir, ec))
-        if (auto ext = entry.path().extension().string(); entry.is_regular_file(ec) && ext.size() == 5 &&
-                                                            strcasecmp(ext.c_str(), ".json") == 0)
-            paths.push_back(entry.path());
+    std::vector<std::pair<fs::path, bool>> paths;
+    for (const auto &entry : fs::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string name = entry.path().filename().string();
+        auto ends = [&](const char *tail) {
+            const size_t n = strlen(tail);
+            return name.size() > n && strcasecmp(name.c_str() + name.size() - n, tail) == 0;
+        };
+        if (ends(".json")) paths.emplace_back(entry.path(), true);
+        else if (off && ends(".json.off")) paths.emplace_back(entry.path(), false);
+    }
     std::sort(paths.begin(), paths.end());
-    for (const auto &path : paths) {
+    for (const auto &[path, on] : paths) {
         std::ifstream in(path, std::ios::binary);
         std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) text.erase(0, 3);  // (editors on Windows save quests with one)
-        out.push_back({path.filename().string(), std::move(text)});
+        out.push_back({path.filename().string(), std::move(text), path.string(), source, on});
+    }
+}
+
+void collect(const fs::path &framework, std::vector<QuestFile> &quests, std::vector<QuestFile> &spawns) {
+    for (const auto &root : framework_roots(framework))
+        for (const char *dir : {"quests", "data/quests"}) {
+            read_folder(root / dir, quests, root.string());
+            read_folder(root / dir / "spawn" / "stage", spawns, root.string());
+        }
+    if (const char *data = std::getenv("NIER_DATA")) {
+        std::error_code ec;
+        std::vector<fs::path> packs;
+        for (const auto &entry : fs::directory_iterator(fs::path(data) / "quests", ec)) {
+            const std::string name = entry.path().filename().string();
+            if (entry.is_directory(ec) && !name.empty() && name.front() != '.') packs.push_back(entry.path());
+        }
+        std::sort(packs.begin(), packs.end());
+        for (const auto &pack : packs) {
+            // A pack turned off ('#') still lists its quests, off, for the MOD UI; its spawns stay out
+            std::string name = pack.filename().string();
+            const bool on = name.front() != '#';
+            if (!on) name.erase(0, 1);
+            const size_t first = quests.size();
+            read_folder(pack, quests, "pack:" + name, true);
+            if (!on)
+                for (size_t i = first; i < quests.size(); ++i) quests[i].on = false;
+            else
+                read_folder(pack / "spawn" / "stage", spawns, "pack:" + name);
+        }
     }
 }
 
 void push_files(lua_State *L, const std::vector<QuestFile> &files) {
     lua_createtable(L, int(files.size()), 0);
     for (size_t i = 0; i < files.size(); ++i) {
-        lua_createtable(L, 0, 2);
+        lua_createtable(L, 0, 5);
         lua_pushlstring(L, files[i].name.data(), files[i].name.size());
         lua_setfield(L, -2, "name");
         lua_pushlstring(L, files[i].text.data(), files[i].text.size());
         lua_setfield(L, -2, "text");
+        lua_pushlstring(L, files[i].path.data(), files[i].path.size());
+        lua_setfield(L, -2, "path");
+        lua_pushlstring(L, files[i].source.data(), files[i].source.size());
+        lua_setfield(L, -2, "source");
+        lua_pushboolean(L, files[i].on);
+        lua_setfield(L, -2, "on");
         lua_rawseti(L, -2, lua_Integer(i + 1));
     }
+}
+
+// Reload Quests: the files again (upvalue: the app's reframework folder)
+int reread(lua_State *L) {
+    std::vector<QuestFile> quests, spawns;
+    collect(lua_tostring(L, lua_upvalueindex(1)), quests, spawns);
+    push_files(L, quests);
+    push_files(L, spawns);
+    return 2;
+}
+
+// Where the exporter writes: <data>/exported_quests, beside the game's other folders (PC's is
+// reframework/exported_quests), outside the packs so it's never loaded
+int export_dir(lua_State *L) {
+    const char *data = std::getenv("NIER_DATA");
+    const fs::path dir = data ? fs::path(data) / "exported_quests"
+                              : fs::path(lua_tostring(L, lua_upvalueindex(1))) / "exported_quests";
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    lua_pushstring(L, dir.c_str());
+    return 1;
 }
 
 // The game's language, as quest files name them. The game takes its language from the one the port gives it.
@@ -529,13 +899,11 @@ const char *quest_language() {
 
 bool load_quests(lua_State *L, const fs::path &framework, std::string &message) {
     std::vector<QuestFile> quests, spawns;
-    for (const auto &root : framework_roots(framework))
-        for (const char *dir : {"quests", "data/quests"}) {
-            read_folder(root / dir, quests);
-            read_folder(root / dir / "spawn" / "stage", spawns);
-        }
+    collect(framework, quests, spawns);
     message.clear();
-    if (quests.empty() && spawns.empty()) return true;
+    // The MOD UI's section (Settings → Mods & cheats → Custom quests): with it off and no quests, nothing runs
+    const bool ui = !nnsdk::ini::on("no_quest_loader_ui");
+    if (quests.empty() && spawns.empty() && !ui) return true;
     const int top = lua_gettop(L);
     if (luaL_loadbufferx(L, kScript, sizeof kScript - 1, "=quest_loader", "t") != LUA_OK) {
         message = lua_tostring(L, -1);
@@ -545,7 +913,12 @@ bool load_quests(lua_State *L, const fs::path &framework, std::string &message) 
     push_files(L, quests);
     push_files(L, spawns);
     lua_pushstring(L, quest_language());
-    const bool ok = lua_pcall(L, 3, 1, 0) == LUA_OK;
+    lua_pushstring(L, framework.c_str());
+    lua_pushcclosure(L, reread, 1);
+    lua_pushstring(L, framework.c_str());
+    lua_pushcclosure(L, export_dir, 1);
+    lua_pushboolean(L, ui);
+    const bool ok = lua_pcall(L, 6, 1, 0) == LUA_OK;
     if (const char *text = lua_tostring(L, -1)) message = text;
     lua_settop(L, top);
     return ok;

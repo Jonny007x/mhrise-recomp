@@ -1333,8 +1333,12 @@ void mod_lua::service_ui_frame() {
     ImGui::PopStyleColor();
     sections_drawn = 0;
     if (shown) {
+      // Lines wrap at the window's edge: a phone's window is narrow, and scripts' long status lines ran off it
+      // (their own windows keep ImGui's default)
+      ImGui::PushTextWrapPos(0.0f);
       draw_errors();
       draw_ui();
+      ImGui::PopTextWrapPos();
       content_height = ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + ImGui::GetStyle().WindowPadding.y;
       sections = sections_drawn;
     }

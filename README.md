@@ -160,6 +160,7 @@ with adb); changing that setting in the menu moves it into the ini.
 | `no_fsr` | Plain linear scaling to the screen instead of FSR 1. Live. |
 | `filter` | Picture filter over the finished frame, before it's scaled to the screen: 1 Game Clarity, 2 Cinematic, 3 Vivid, 4 Competitive, 5 Adaptive Sharpen, 6 Filmic, 7 Arcade, 8 Retro CRT, 9 Upscale Sharp, 10 Pixel Clean, 11 Anime Edge (Settings → Resolution → Picture filter; off by default, nothing runs then). Live. |
 | `filter_strength` | The filter's strength, 0 to 100 (65 by default; the menu has Light 35, Medium 65, Strong 100). Live. |
+| `no_quest_loader_ui` | No Quest Loader section in the MOD UI (reload, quests on and off, exporter); with no quests, the Quest Loader doesn't run at all. Next start. |
 | `no_hud_frametime`, `no_hud_cpu`, `no_hud_gpu`, `no_hud_ram`, `no_hud_shaders` | Performance overlay lines under the FPS counter (Settings → Picture → Performance overlay), all on unless switched off here, each on its own: frame time and 1 % low, the game's CPU use, GPU load (where the phone lets apps read it: kgsl or `/sys/kernel/gpu`), the game's RAM and the phone's, pipelines being built. With any on, the counter is a small box that also shows the real fps under frame generation. Live. |
 | `sync_astc` | On Mali (BC textures stored as ASTC), a big texture level that isn't in the ASTC cache yet is encoded by a background thread instead of inside the frame, and drawn from its next smaller mip until it's ready (a moment of blur instead of a freeze, the first time a monster's or effect's textures load). This switch encodes them in the frame, as before. Live. |
 | `no_robust` | On Mali, robust buffer access is on by default: a shader reading past the end of a buffer gets 0 instead of a GPU page fault (`GROUP_ERROR_FATAL` in the log), which on Mali drops the whole batch of work and leaves black or magenta screens. This turns it off (Settings → Debug → Driver workarounds). `robusto` turns it on on other GPUs. At start-up. |
@@ -452,9 +453,18 @@ Custom quests made for Fexty's **Quest Loader** ([RiseQuestLoader](https://githu
 load without the plugin: the port reads the same files, `reframework/quests/*.json` (and `reframework/data/quests`,
 where some monster mods put theirs), adds each quest to the game when the scripts start, and puts it on the quest
 counter's list for its rank and stars. A quest with the ID of one of the game's replaces it (as Quest Loader's
-replacement quests do), and the custom spawns in `quests/spawn/stage` work too. **Add a mod** takes a quest mod as it
-comes, with or without the `reframework` folder around `quests`. A quest's text follows the language the game is
-set to in its options, else the file's fallback language. Quest Loader's in-game window (export, unload) isn't here, and a quest
+replacement quests do), and the custom spawns in `quests/spawn/stage` work too. Quest mods go in **Mods & cheats →
+Custom quests → Quest Loader**: add quest files (one or several), an archive or a folder, and each import becomes a
+pack in `<data>/quests/<pack>`. Every `.json` is sorted by what it holds: a quest (a `QuestID` with its `QuestData` or
+`QuestText`) goes to the pack, a spawn (`Map` and `Setters`) to its `spawn/stage`, wherever it was in the archive, and
+any other `.json` is left out. A pack turns on or off whole, or quest by quest, as the checkboxes of Quest Loader's
+window do, and can be removed; changes there apply the next time the game starts. The MOD UI has the plugin's window
+too, as a **Quest Loader** section: Reload Quests, each quest on or off at once (saved for the menu and the next
+start), and the Quest Exporter, which saves one of the game's quests, or all of them, as quest files in
+`<data>/exported_quests` (the text in the game's current language). It can be turned off in the menu (`no_quest_loader_ui`);
+then nothing of it runs unless there are quests. Quests a monster mod ships in its own
+`quests` folder load with that mod (**Add a mod**). A quest's text follows the language the game is
+set to in its options, else the file's fallback language. A quest
 for a monster that only a PC `.pak` adds won't run. The log and Lua / TDB say how many quests were added (`Quest
 Loader:`).
 

@@ -331,8 +331,9 @@ final class ModFiles {
         return paths.size();
     }
 
-    // Quest Loader quests packed without the reframework folder around them (<mod>/quests/*.json, as many come):
-    // into reframework/quests, where the port's Quest Loader reads them
+    // Quest Loader quests packed without the reframework folder around them (<mod>/quests/*.json, as monster mods ship
+    // theirs): into reframework/quests, where the port's Quest Loader reads them. Quest mods on their own go to Custom
+    // quests (QuestPacks) instead.
     private static int stageQuests(Map<String, File> files, File staged) throws IOException {
         java.util.regex.Pattern quest =
                 java.util.regex.Pattern.compile("(?i)^(?:.*/)?quests/((?:spawn/stage/)?[^/]+\\.json)$");
@@ -340,8 +341,9 @@ final class ModFiles {
         for (Map.Entry<String, File> e : files.entrySet()) {
             java.util.regex.Matcher m = quest.matcher(e.getKey());
             if (!m.matches() || e.getKey().toLowerCase(Locale.ROOT).contains("reframework/")) continue;
-            File dest = new File(new File(new File(staged, "reframework"), "quests"), m.group(1));
-            if (dest.exists()) throw new IOException("Duplicate quest file: " + m.group(1));
+            String name = m.group(1);
+            File dest = new File(new File(new File(staged, "reframework"), "quests"), name);
+            if (dest.exists()) throw new IOException("Duplicate quest file: " + name);
             Files.createDirectories(dest.getParentFile().toPath());
             Files.copy(e.getValue().toPath(), dest.toPath());
             count++;
@@ -364,16 +366,19 @@ final class ModFiles {
         }
         if (prefix == null) {
             // What a PC mod made for a mod manager has instead, said plainly
-            boolean pak = false, plugin = false, questLoader = false;
+            boolean pak = false, plugin = false, questLoader = false, json = false;
             for (String n : files.keySet()) {
                 String l = n.toLowerCase(Locale.ROOT);
                 pak |= l.endsWith(".pak");
                 plugin |= l.endsWith(".dll");
                 questLoader |= l.endsWith("risequestloader.dll");
+                json |= l.endsWith(".json");
             }
             if (pak) throw new IOException("a PC .pak mod. Only its loose files can be added (natives/STM: many mods offer "
                     + "a loose or Fluffy Mod Manager version)");
-            if (questLoader) throw new IOException("Quest Loader, which the port has built in: add the quest mods themselves");
+            if (questLoader) throw new IOException("Quest Loader, which the port has built in: add the quest mods themselves "
+                    + "in Mods & cheats → Custom quests");
+            if (json) throw new IOException("no mod folders, only .json files. Quests? Add them in Mods & cheats → Custom quests");
             if (plugin) throw new IOException("a REFramework plugin (.dll): Windows code, which can't run on Android");
             throw new IOException("No natives/STM, romfs, exefs, cheats or natives folder");
         }

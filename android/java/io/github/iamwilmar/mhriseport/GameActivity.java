@@ -648,7 +648,9 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         if (!luaBuild(this)) return false;
         File folder = SettingsMenu.gameFolder(this);
         if (folder == null) return false;
-        if (new Ini(folder).on("object_explorer")) return true;
+        Ini ini = new Ini(folder);
+        if (ini.on("object_explorer")) return true;
+        if (!ini.on("no_quest_loader_ui") && QuestPacks.any(folder)) return true;
         try {
             for (ModFiles.Mod m : ModFiles.list(folder))
                 if (m.on && new File(m.dir, "reframework/autorun").isDirectory()) return true;
@@ -659,8 +661,9 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
 
     // ---- pictures for buttons, and layout files (the system's file picker answers in onActivityResult) ----------------
 
-    private static final int PICK_IMAGE = 41, EXPORT_LAYOUT = 42, IMPORT_LAYOUT = 43, IMPORT_MOD = 44, IMPORT_CHEATS = 45, IMPORT_DRIVER = 46, IMPORT_DLL = 47, IMPORT_SHADERS = 48;
+    private static final int PICK_IMAGE = 41, EXPORT_LAYOUT = 42, IMPORT_LAYOUT = 43, IMPORT_MOD = 44, IMPORT_CHEATS = 45, IMPORT_DRIVER = 46, IMPORT_DLL = 47, IMPORT_SHADERS = 55;
     private static final int SAVE_ZIP = 48, SAVE_FOLDER = 49, CONVERT_ZIP = 50, CONVERT_FOLDER = 51, SAVE_OUT = 52, LEARN_ZIP = 53, LEARN_FOLDER = 54;
+    private static final int QUEST_FILES = 56, QUEST_FOLDER = 57;
     private Controls.Ctl imageFor;      // the control a picked image goes to
     private Runnable afterPick;         // the menu or the editor's dialog, shown again
 
@@ -709,6 +712,45 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     // Settings → Memory and shaders: a shader pack for the warm-up (ShaderPack)
     void importShaders() {
         start(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_SHADERS);
+    }
+
+    // Settings → Mods & cheats → Custom quests: quest files or archives (one or several), or a folder (QuestPacks)
+    void importQuests(boolean folder) {
+        if (folder) start(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), QUEST_FOLDER);
+        else start(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), QUEST_FILES);
+    }
+
+    private void questsPicked(int request, Intent result) {
+        File data = SettingsMenu.gameFolder(this);
+        java.util.List<Uri> uris = new java.util.ArrayList<>();
+        if (result != null) {
+            if (result.getClipData() != null)
+                for (int i = 0; i < result.getClipData().getItemCount(); i++) uris.add(result.getClipData().getItemAt(i).getUri());
+            else if (result.getData() != null) uris.add(result.getData());
+        }
+        if (uris.isEmpty() || data == null) {
+            new SettingsMenu(this, controls).show();
+            return;
+        }
+        Toast.makeText(this, "Adding the quests…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String done;
+            try {
+                done = "Quests added: " + (request == QUEST_FOLDER
+                        ? QuestPacks.importFolder(getContentResolver(), uris.get(0), data)
+                        : QuestPacks.importFiles(getContentResolver(), uris, data)) + "";
+            } catch (java.io.IOException | RuntimeException e) {
+                done = "Couldn't add them: " + e.getMessage();
+            }
+            final String msg = done;
+            final boolean added = done.startsWith("Quests added");
+            runOnUiThread(() -> {
+                if (added) modsChanged(false, true);  // (the scripts reload with them, when they're running)
+                Toast.makeText(this, msg + ".", Toast.LENGTH_LONG).show();
+                if (!isFinishing()) new SettingsMenu(this, controls).show();
+            });
+        }, "QuestImport").start();
     }
 
     private void importInto(int request, Uri uri) {
@@ -895,6 +937,8 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
         if (request == IMPORT_MOD || request == IMPORT_CHEATS || request == IMPORT_DRIVER || request == IMPORT_DLL
                 || request == IMPORT_SHADERS) {
             importInto(request, uri);
+        } else if (request == QUEST_FILES || request == QUEST_FOLDER) {
+            questsPicked(request, result == RESULT_OK ? data : null);
         } else if (request == SAVE_ZIP || request == SAVE_FOLDER || request == CONVERT_ZIP || request == CONVERT_FOLDER
                 || request == LEARN_ZIP || request == LEARN_FOLDER) {
             savePicked(request, uri);
