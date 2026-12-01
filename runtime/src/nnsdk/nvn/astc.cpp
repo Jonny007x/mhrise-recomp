@@ -154,6 +154,25 @@ bool encode(const uint8_t* rgba, uint32_t width, uint32_t height, bool srgb, uin
     return true;
 }
 
+bool decode(const uint8_t* blocks, uint32_t width, uint32_t height, uint8_t* rgba) {
+    Encoder& e = g_encoders[0];
+    std::lock_guard lock(e.m);
+    astcenc_context* ctx = context(e, false);
+    if (!ctx || !width || !height) return false;
+    void* slices[1] = {rgba};
+    astcenc_image image{};
+    image.dim_x = width;
+    image.dim_y = height;
+    image.dim_z = 1;
+    image.data_type = ASTCENC_TYPE_U8;
+    image.data = slices;
+    const astcenc_swizzle swizzle{ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A};
+    const size_t size = size_t{(width + 3) / 4} * ((height + 3) / 4) * 16;
+    const astcenc_error r = astcenc_decompress_image(ctx, blocks, size, &image, &swizzle, 0);
+    astcenc_decompress_reset(ctx);
+    return r == ASTCENC_SUCCESS;
+}
+
 // ---- BC1 -> ASTC 4x4 --------------------------------------------------------------------------------------------------
 // Every block is one partition with a 4x4 grid of weights (one per texel), written per the Khronos ASTC specification
 // (the Data Format Specification's ASTC chapter). The approach, BC1's line kept as ASTC's endpoints and its indices as

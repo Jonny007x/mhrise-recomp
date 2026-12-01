@@ -19,6 +19,10 @@ bool wanted();
 // ((width + 3) / 4) * ((height + 3) / 4) * 16 bytes in out. false: the encoder failed (out is left as it was).
 bool encode(const uint8_t* rgba, uint32_t width, uint32_t height, bool srgb, uint8_t* out);
 
+// ASTC 4x4 blocks back to RGBA8 texels (linear profile), as encode() takes them: to check what another encoder made
+// (the GPU's self-test in the executor). false: the decoder failed.
+bool decode(const uint8_t* blocks, uint32_t width, uint32_t height, uint8_t* rgba);
+
 // BC1 blocks straight to ASTC 4x4 blocks, `count` of each (8 bytes in, 16 out), with no encoder: a BC1 block is a line
 // between two colours with 2-bit positions on it, which an ASTC block holds as it is. The texels come out as bcn.cpp's
 // BC1 decode gives them, to a step or two of rounding; much faster than encode(), and nothing to cache.
