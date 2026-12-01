@@ -264,6 +264,8 @@ final class ModFiles {
         // loose version would have, and converted below. Either way it ends up with one .pak the app numbers.
         List<String> paks = new ArrayList<>();
         for (String n : files.keySet()) if (PcPak.isBare(n)) paks.add(n);
+        PcPak.unnamed = 0;
+        RiseTexture.bigger = 0;
         File switchPak = null;
         if (!paks.isEmpty() && files.keySet().stream().noneMatch(n -> n.matches("(?i)(?:.*/)?(?:natives|romfs)/.+"))) {
             File game = PcLooseMod.romfs(data);
@@ -302,12 +304,19 @@ final class ModFiles {
             int slot = PcLooseMod.nextSlot(data, game);
             File romfs = new File(staged, "romfs");
             Files.createDirectory(romfs.toPath());
-            int count = PcLooseMod.convert(pc, game, work, new File(romfs, PcLooseMod.name(slot)));
+            int count = PcLooseMod.convert(pc, game, data, work, new File(romfs, PcLooseMod.name(slot)));
             Files.write(new File(staged, PcLooseMod.MARKER).toPath(),
                     Long.toString(PcLooseMod.nextOrder(data)).getBytes(StandardCharsets.UTF_8));
             description = count + " PC resources converted";
             if (PcLooseMod.updated > 0)
                 description += " (" + PcLooseMod.updated + " brought up to the Switch game's class versions)";
+            if (RiseTexture.bigger > 0)
+                description += " (" + RiseTexture.bigger + " textures kept at their PC size: no smaller copy in them)";
+            if (PcPak.unnamed > 0)
+                description += " (" + PcPak.unnamed + " of the .pak's files left out: no known name)";
+            if (PcLooseMod.unmatched > 0)
+                description += " (" + PcLooseMod.unmatched + " class versions not found in the Switch game: a weapon "
+                        + "or prefab may not load)";
             long inactive =
                     files.keySet().stream().filter(n -> n.matches("(?i)(?:.*/)?natives/stm/.+")).count() - pc.size();
             if (inactive > 0)

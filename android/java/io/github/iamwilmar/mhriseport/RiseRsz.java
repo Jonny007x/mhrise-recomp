@@ -31,11 +31,19 @@ final class RiseRsz {
         }
     }
 
-    // The type -> CRC pairs a Switch file uses.
+    // The type -> CRC pairs a Switch file uses (ones already known are kept).
     static void collect(byte[] data, Map<Integer, Integer> crcs) {
         each(data, (b, at, type, crc) -> {
             if (type != 0)
-                crcs.put(type, crc);
+                crcs.putIfAbsent(type, crc);
+        });
+    }
+
+    // The types a file's objects have.
+    static void types(byte[] data, java.util.Set<Integer> out) {
+        each(data, (b, at, type, crc) -> {
+            if (type != 0)
+                out.add(type);
         });
     }
 

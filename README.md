@@ -427,7 +427,8 @@ after the game's own, renumbered at each start so they never clash. A `.pak` onl
 first `.pak` mod downloads the PC game's file list (`mhrisePC.list`, from the
 [MonsterHunterRiseModding](https://github.com/mhvuze/MonsterHunterRiseModding) wiki) into the data folder; without
 internet, put that file there yourself. Prefabs and other RSZ files (`.pfb`, `.user`, `.scn`, `.rcol`) get the Switch
-game's class CRCs where the PC ones differ: a weapon prefab with stale ones leaves the game stuck when equipping the
+game's class CRCs where the PC ones differ (from the file they replace, or the game's files of that kind nearby, by
+the file list): a weapon prefab with stale ones leaves the game stuck when equipping the
 weapon, or black after *Continue*. PC mods added before this need adding again to get that.
 
 ### Lua scripts

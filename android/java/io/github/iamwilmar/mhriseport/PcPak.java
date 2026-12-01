@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
 // What comes out is the natives/STM tree a loose version of the mod would have, which PcLooseMod converts as usual.
 final class PcPak {
     static final String LIST = "mhrisePC.list";
+    static int unnamed;  // files of the last unpack() left out: no name for them
     private static final String LIST_URL =
             "https://raw.githubusercontent.com/mhvuze/MonsterHunterRiseModding/main/files/mhrisePC.list";
     private static final String STM = "natives/STM/";
@@ -54,16 +55,18 @@ final class PcPak {
         if (entries.isEmpty())
             throw new IOException("the .pak is empty");
         Map<Long, String> names = new HashMap<>();
-        try (BufferedReader in = new BufferedReader(new InputStreamReader(
-                new FileInputStream(list(data)), StandardCharsets.UTF_8), 1 << 16)) {
-            for (String line; (line = in.readLine()) != null;) {
-                line = line.trim();
-                if (line.isEmpty())
-                    continue;
-                String path = line.regionMatches(true, 0, "natives/", 0, 8) ? line : STM + line;
-                long key = RisePak.hash(path);
+        String streaming = STM + "streaming/";
+        for (String path : paths(data)) {
+            long key = RisePak.hash(path);
+            if (entries.containsKey(key))
+                names.put(key, path);
+            // (the list names a texture once, resident or streamed; a mod may replace the other copy)
+            if (path.endsWith(".tex.28")) {
+                String other = path.regionMatches(true, 0, streaming, 0, streaming.length())
+                        ? STM + path.substring(streaming.length()) : streaming + path.substring(STM.length());
+                key = RisePak.hash(other);
                 if (entries.containsKey(key))
-                    names.put(key, path);
+                    names.putIfAbsent(key, other);
             }
         }
         Map<Long, File> unpacked = new LinkedHashMap<>();
@@ -82,16 +85,55 @@ final class PcPak {
                     }
         if (names.isEmpty())
             throw new Unknown();
-        int unknown = entries.size() - names.size();
-        if (unknown > 0)
-            throw new IOException(unknown + " of the .pak's " + entries.size() + " files have no known name (not in "
+        if (names.size() < entries.size())
+            guess(entries.keySet(), names);
+        // A few without a known name (files the mod adds that nothing else of it mentions) are left out, and said so:
+        // only the game could ask for them, by names nobody can give them
+        unnamed = entries.size() - names.size();
+        if (unnamed * 2 > entries.size())
+            throw new IOException(unnamed + " of the .pak's " + entries.size() + " files have no known name (not in "
                     + "the PC game's file list). Its loose files (natives/STM) can be added instead");
         Map<String, File> files = new TreeMap<>();
         for (Map.Entry<Long, File> e : unpacked.entrySet()) {
             String path = names.get(e.getKey());
-            files.put(STM + path.substring(STM.length()), e.getValue());
+            if (path != null) files.put(STM + path.substring(STM.length()), e.getValue());
         }
         return files;
+    }
+
+    // The list misses a few of the game's files (boss_icon_mini_MR_mystery_IAM next to boss_icon_mini_MR_IAM and
+    // boss_icon_mini_mystery_IAM). Their names are almost always a neighbour's with one part added or swapped, the
+    // parts taken from the other names in that folder: those are tried until every file has one.
+    private static void guess(Set<Long> keys, Map<Long, String> names) {
+        Map<String, Set<String>> parts = new HashMap<>();
+        Map<String, List<String[]>> named = new HashMap<>();
+        for (String path : names.values()) {
+            int slash = path.lastIndexOf('/'), dot = path.indexOf('.', slash);
+            if (dot < 0) continue;
+            String folder = path.substring(0, slash + 1);
+            String[] split = path.substring(slash + 1, dot).split("_");
+            parts.computeIfAbsent(folder, k -> new LinkedHashSet<>()).addAll(Arrays.asList(split));
+            named.computeIfAbsent(folder, k -> new ArrayList<>()).add(new String[] {path.substring(dot), String.join("\u0000", split)});
+        }
+        for (Map.Entry<String, List<String[]>> f : named.entrySet()) {
+            Set<String> tokens = parts.get(f.getKey());
+            for (String[] n : f.getValue()) {
+                String[] split = n[1].split("\u0000");
+                for (int at = 0; at <= split.length; at++)
+                    for (String t : tokens) {
+                        for (int replace = 0; replace < 2; replace++) {
+                            if (replace == 1 && at == split.length) continue;
+                            List<String> name = new ArrayList<>(Arrays.asList(split));
+                            if (replace == 1) name.set(at, t);
+                            else name.add(at, t);
+                            String path = f.getKey() + String.join("_", name) + n[0];
+                            long key = RisePak.hash(path);
+                            if (keys.contains(key) && names.putIfAbsent(key, path) == null && names.size() == keys.size())
+                                return;
+                        }
+                    }
+            }
+        }
     }
 
     private static List<String> candidates(String path) {
@@ -125,6 +167,21 @@ final class PcPak {
                     out.add(m.group());
             }
             s.setLength(0);
+        }
+        return out;
+    }
+
+    // Every path of the PC game, as natives/STM/... The list writes them with backslashes, after a line of credits.
+    static List<String> paths(File data) throws IOException {
+        List<String> out = new ArrayList<>(200000);
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(
+                new FileInputStream(list(data)), StandardCharsets.UTF_8), 1 << 16)) {
+            for (String line; (line = in.readLine()) != null;) {
+                line = line.trim().replace('\\', '/');
+                if (line.isEmpty() || line.indexOf('/') < 0)
+                    continue;
+                out.add(line.regionMatches(true, 0, "natives/", 0, 8) ? STM + line.substring(12) : STM + line);
+            }
         }
         return out;
     }

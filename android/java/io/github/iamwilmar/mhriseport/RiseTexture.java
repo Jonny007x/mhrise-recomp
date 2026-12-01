@@ -18,6 +18,13 @@ final class RiseTexture {
     private static int logHeight(int rows) {
         return Math.min(4, 32 - Integer.numberOfLeadingZeros(div(rows, 8) - 1));
     }
+    private static boolean fits(int width, int height, int levels, int maxWidth, int maxHeight) {
+        for (int mip = 0; mip < levels; mip++)
+            if (Math.max(1, width >> mip) <= maxWidth && Math.max(1, height >> mip) <= maxHeight)
+                return true;
+        return false;
+    }
+    static int bigger;  // textures of the last import kept bigger than the Switch game's (no smaller mip to take)
     private static int firstFittingMip(int width, int height, int levels, int maxWidth, int maxHeight)
             throws IOException {
         for (int mip = 0; mip < levels; mip++) {
@@ -73,6 +80,15 @@ final class RiseTexture {
             int images = Byte.toUnsignedInt(h[14]), depth = u16(src, 12);
             int block = fmt == 28 || fmt == 29 || fmt == 10 ? 1 : 4;
             int first = 0, count;
+            // A PC texture with no mip as small as the Switch game's (a UI picture saved without mips: 1365x683 where
+            // the Switch has 512x256) goes in at its own size, laid out as a new texture would be
+            if (target != null && !matchTier && depth == 1) {
+                ByteBuffer ns = RisePak.le(target);
+                if (!fits(w, y, levels, u16(ns, 8), u16(ns, 10))) {
+                    target = null;
+                    bigger++;
+                }
+            }
             byte[] header = h.clone();
             ByteBuffer result = RisePak.le(header);
             int baseHeight = logHeight(div(y, block)), depthLog = 0, tileLog = 0;

@@ -402,10 +402,13 @@ private:
     // The GPU's busy %, from wherever this phone's driver puts it: Adreno's two kgsl files, or the one many Mali and
     // PowerVR kernels have. -1 where none of them can be read (most phones keep them from apps on newer Android).
     int gpu_busy() {
+        // (MediaTek's GED driver has its own: "loading idle block", the first is the busy %)
         static const char* const kPaths[] = {"/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
-                                             "/sys/class/kgsl/kgsl-3d0/gpubusy", "/sys/kernel/gpu/gpu_busy"};
+                                             "/sys/class/kgsl/kgsl-3d0/gpubusy", "/sys/kernel/gpu/gpu_busy",
+                                             "/sys/kernel/ged/hal/gpu_utilization"};
+        constexpr int kCount = sizeof kPaths / sizeof kPaths[0];
         char buf[64];
-        for (int k = gpu_source_ >= 0 ? gpu_source_ : 0; k < 3; k++) {
+        for (int k = gpu_source_ >= 0 ? gpu_source_ : 0; k < kCount; k++) {
             if (gpu_source_ == -1) break;
             if (!read_file(kPaths[k], buf, sizeof buf)) {
                 if (gpu_source_ >= 0) return -1;  // (it was readable a moment ago: a hiccup)
