@@ -4259,30 +4259,6 @@ bool Executor::ensure_image(Texture& t, VkCommandBuffer cmd) {
     // válida. Las de color sí se reinterpretan (NVN lo permite y no sabemos con qué formatos), y las comprimidas no
     // llevan UBWC: esas se quedan como estaban.
     t.mutable_format = !(depth && opt_.ubwc);
-    // format_lists: a color image says which formats its views will have, so the driver can keep it compressed (UBWC on
-    // the Adreno, AFBC on the Mali); with MUTABLE and no list, both may turn compression off. Players' logs over many
-    // hours show one reinterpretation in the whole game (a 16-bit float target read as 16-bit integers) besides the
-    // storage view of an sRGB image (its UNORM). An image with only its own format drops MUTABLE altogether; a view the
-    // list doesn't have gets the image's own format (in view(), below) and is logged. Block-compressed images get no
-    // compression either way and stay as they were.
-    VkImageFormatListCreateInfo format_list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
-    t.view_formats = 0;
-    const bool block = format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && format <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
-    if (t.mutable_format && !depth && !block && NVN_FLAG("format_lists")) {
-        t.view_format[t.view_formats++] = format;
-        if (extended_usage) t.view_format[t.view_formats++] = storage_format(format);
-        if (format == VK_FORMAT_R16_SFLOAT) t.view_format[t.view_formats++] = VK_FORMAT_R16_UINT;
-        if (t.view_formats == 1) {
-            t.mutable_format = false;
-        } else if (!c->image_format_list) {
-            t.view_formats = 0;  // (no list without the extension: MUTABLE as before)
-        } else {
-            format_list.viewFormatCount = t.view_formats;
-            format_list.pViewFormats = t.view_format;
-            format_list.pNext = ii.pNext;
-            ii.pNext = &format_list;
-        }
-    }
     if (t.mutable_format) ii.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
     if (extended_usage) ii.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -5210,14 +5186,6 @@ VkImageView Executor::view(Texture& t, const TextureViewDesc& requested, bool at
                            static_cast<bcn::Kind>(t.bcn)) ? plain : vi.format;
             }
             if (is_depth_format(want) && is_depth_format(vi.format)) want = vi.format;  // (depth widened to 32 bits: as is)
-            if (t.view_formats && std::find(t.view_format, t.view_format + t.view_formats, want) ==
-                                      t.view_format + t.view_formats) {
-                static std::set<std::pair<int, int>> told;
-                if (told.insert({t.desc.format, v.format}).second)
-                    NVN_LOG("format_lists: view 0x%x of a 0x%x texture isn't in its list, so it gets the texture's format\n",
-                            v.format, t.desc.format);
-                want = vi.format;
-            }
             if (t.mutable_format) vi.format = want;
         }
     if (storage) {
