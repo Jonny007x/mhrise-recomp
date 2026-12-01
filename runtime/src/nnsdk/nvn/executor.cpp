@@ -2545,6 +2545,10 @@ private:
     std::vector<hud::Piece> hud_pieces_;
     long long hud_stamp_ = -1;
     bool hud_layout_on_ = false, hud_editing_ = false, hud_target_logged_ = false;
+    // While the editor is open and has found nothing: frames so far, and the vertex shaders of the full-screen 2D draws
+    // (no depth, into a 720 or 1080 target) with how many draws each, logged once to tell why
+    uint32_t hud_empty_frames_ = 0;
+    std::map<uint64_t, uint32_t> hud_other_prints_;
     std::vector<hud::Element> hud_drawn_;  // (while the editor is open: this frame's elements, for hud_pieces.txt)
     hud::Box hud_run_;                     // the run the last element was in, and its piece (-1: none)
     int hud_run_piece_ = -1;
@@ -4259,6 +4263,30 @@ bool Executor::ensure_image(Texture& t, VkCommandBuffer cmd) {
     // válida. Las de color sí se reinterpretan (NVN lo permite y no sabemos con qué formatos), y las comprimidas no
     // llevan UBWC: esas se quedan como estaban.
     t.mutable_format = !(depth && opt_.ubwc);
+    // format_lists: a color image says which formats its views will have, so the driver can keep it compressed (UBWC on
+    // the Adreno, AFBC on the Mali); with MUTABLE and no list, both may turn compression off. Players' logs over many
+    // hours show one reinterpretation in the whole game (a 16-bit float target read as 16-bit integers) besides the
+    // storage view of an sRGB image (its UNORM). An image with only its own format drops MUTABLE altogether; a view the
+    // list doesn't have gets the image's own format (in view(), below) and is logged. Block-compressed images get no
+    // compression either way and stay as they were.
+    VkImageFormatListCreateInfo format_list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
+    t.view_formats = 0;
+    const bool block = format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && format <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
+    if (t.mutable_format && !depth && !block && NVN_FLAG("format_lists")) {
+        t.view_format[t.view_formats++] = format;
+        if (extended_usage) t.view_format[t.view_formats++] = storage_format(format);
+        if (format == VK_FORMAT_R16_SFLOAT) t.view_format[t.view_formats++] = VK_FORMAT_R16_UINT;
+        if (t.view_formats == 1) {
+            t.mutable_format = false;
+        } else if (!c->image_format_list) {
+            t.view_formats = 0;  // (no list without the extension: MUTABLE as before)
+        } else {
+            format_list.viewFormatCount = t.view_formats;
+            format_list.pViewFormats = t.view_format;
+            format_list.pNext = ii.pNext;
+            ii.pNext = &format_list;
+        }
+    }
     if (t.mutable_format) ii.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
     if (extended_usage) ii.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -5186,6 +5214,14 @@ VkImageView Executor::view(Texture& t, const TextureViewDesc& requested, bool at
                            static_cast<bcn::Kind>(t.bcn)) ? plain : vi.format;
             }
             if (is_depth_format(want) && is_depth_format(vi.format)) want = vi.format;  // (depth widened to 32 bits: as is)
+            if (t.view_formats && std::find(t.view_format, t.view_format + t.view_formats, want) ==
+                                      t.view_format + t.view_formats) {
+                static std::set<std::pair<int, int>> told;
+                if (told.insert({t.desc.format, v.format}).second)
+                    NVN_LOG("format_lists: view 0x%x of a 0x%x texture isn't in its list, so it gets the texture's format\n",
+                            v.format, t.desc.format);
+                want = vi.format;
+            }
             if (t.mutable_format) vi.format = want;
         }
     if (storage) {
@@ -7995,7 +8031,7 @@ void Executor::load_hud_layout(const nnsdk::ini::Values& values) {
     hud_stamp_ = stamp;
     hud_layout_on_ = nnsdk::ini::on(values, "hud_layout", false);
     const bool editing = nnsdk::ini::on(values, "hud_editing", false);
-    if (editing && !hud_editing_) hud_target_logged_ = false;  // (once each time the editor opens)
+    if (editing && !hud_editing_) hud_target_logged_ = false, hud_empty_frames_ = 0, hud_other_prints_.clear();  // (once each time the editor opens)
     hud_editing_ = editing;
     std::vector<hud::Piece> pieces;
     for (int i = 0; i < hud::kMaxPieces; i++) {
@@ -8016,6 +8052,10 @@ void Executor::move_hud_element(const cmd::Draw& d) {
     hud_restore_.matrix = nullptr;
     if (!hud_layout_on_ && !hud_editing_ && hud_squeeze_ == 1.0f) return;
     const ProgramStage* vs = st_.stages[static_cast<int>(Stage::Vertex)];
+    if (hud_editing_ && hud_empty_frames_ < 120 && vs && vs->print != hud::kUiVertexPrint && !st_.rt.depth && st_.rt.count >= 1 &&
+        st_.rt.colors[0] && (st_.rt.colors[0]->desc.height == 720 || st_.rt.colors[0]->desc.height == 1080) &&
+        hud_other_prints_.size() < 64)
+        hud_other_prints_[vs->print]++;
     if (!vs || vs->print != hud::kUiVertexPrint || st_.rt.depth || st_.rt.count < 1 || !st_.rt.colors[0]) return;
     // The game's own interface target: 1280x720 handheld, 1920x1080 docked (TV mode), and wider at another aspect
     // ratio. Its UI shader also draws into smaller ones (icons and the minimap put together off the screen): not those.
@@ -8105,6 +8145,21 @@ void Executor::end_hud_frame() {
     hud_run_ = hud::Box();
     hud_run_piece_ = -1;
     hud_run_sided_ = false;
+    if (hud_editing_ && hud_drawn_.empty() && hud_empty_frames_ < 120 && ++hud_empty_frames_ == 120) {
+        // Some players see the editor with no frames at all: say what the interface was drawn with instead
+        std::vector<std::pair<uint32_t, uint64_t>> top;
+        for (auto [print, draws] : hud_other_prints_) top.push_back({draws, print});
+        std::sort(top.rbegin(), top.rend());
+        std::string list;
+        for (size_t k = 0; k < top.size() && k < 6; k++) {
+            char b[48];
+            snprintf(b, sizeof b, " %016llx (%u)", static_cast<unsigned long long>(top[k].second), top[k].first);
+            list += b;
+        }
+        NVN_LOG("HUD editor: no interface draws in 2 seconds (its shader %016llx never drawn); other 2D shaders:%s\n",
+                static_cast<unsigned long long>(hud::kUiVertexPrint), list.empty() ? " none" : list.c_str());
+    }
+    if (!hud_drawn_.empty()) hud_empty_frames_ = 120;
     if (hud_editing_ && frame_ % 6 == 0 && !hud_drawn_.empty()) {
         const std::string path = nnsdk::ini::data_dir() + "/hud_pieces.txt";
         char canvas[64];
@@ -8114,6 +8169,9 @@ void Executor::end_hud_frame() {
             fwrite(text.data(), 1, text.size(), f);
             fclose(f);
             rename((path + ".tmp").c_str(), path.c_str());
+        } else {
+            static int logged = 0;
+            if (logged++ < 3) NVN_LOG("HUD editor: can't write %s (%s)\n", path.c_str(), strerror(errno));
         }
     }
     hud_drawn_.clear();

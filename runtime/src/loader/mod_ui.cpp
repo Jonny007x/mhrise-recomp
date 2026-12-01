@@ -254,8 +254,20 @@ int widget(lua_State *L) {
     int var = luaL_checkinteger(L, 1);
     if (var < 0 || var >= ImGuiStyleVar_COUNT)
       return luaL_argerror(L, 1, "unknown style variable");
-    if (ImGui::GetStyleVarInfo(var)->Count == 2) ImGui::PushStyleVar(var, vec2(L, 2));
-    else ImGui::PushStyleVar(var, float(luaL_checknumber(L, 2)));
+    // A number for a two-value variable (padding, spacing) goes to both: some scripts pass one there (AutoDodge's
+    // window padding) and stopped loading on the error. A table for a one-value variable: its first value.
+    if (ImGui::GetStyleVarInfo(var)->Count == 2) {
+      if (lua_isnumber(L, 2)) {
+        const float v = float(lua_tonumber(L, 2));
+        ImGui::PushStyleVar(var, ImVec2{v, v});
+      } else {
+        ImGui::PushStyleVar(var, vec2(L, 2));
+      }
+    } else if (lua_istable(L, 2)) {
+      ImGui::PushStyleVar(var, vec2(L, 2).x);
+    } else {
+      ImGui::PushStyleVar(var, float(luaL_checknumber(L, 2)));
+    }
     scopes.push_back(Scope::Style);
     return 0;
   }

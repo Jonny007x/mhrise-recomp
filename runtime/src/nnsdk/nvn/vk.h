@@ -27,6 +27,7 @@ struct VkContext {
     bool nonuniform_sampled = false;
     // VK_EXT_custom_border_color (sin formato) y VK_EXT_sampler_filter_minmax: bordes exactos y reducción MIN/MAX.
     bool custom_border_color = false, filter_minmax = false;
+    bool image_format_list = false;  // VK_KHR_image_format_list: images can say which formats their views will have
     bool multi_viewport = true;
     // VK_EXT_extended_dynamic_state on (vk.cpp): cull mode, front face, depth test/write/compare and the stencil test
     // and ops are set per draw instead of baked into the pipeline (executor.cpp), so far fewer pipelines

@@ -981,6 +981,13 @@ final class SettingsMenu {
         }
         String next = tr(" Takes effect on the next start.", "下次启动生效。");
         note(tr("For testing drivers and sending logs. If the game looks right, leave all of this as it is.", "用于测试驱动和收集日志。画面正常时可保留默认设置。"));
+        flag(tr("Texture format lists (test)", "纹理格式列表（测试）"),
+                tr("Tells the GPU driver which formats each texture is read as, so it can keep textures compressed in memory "
+                        + "(UBWC on Adreno, AFBC on Mali): maybe less GPU time. Compare the GPU time with it off and on. "
+                        + "Takes effect on the next start.",
+                        "告诉 GPU 驱动每个纹理会以哪些格式读取，使其能在内存中保持压缩（Adreno 的 UBWC、Mali 的 AFBC），可能降低 GPU 耗时。"
+                        + "请对比开关前后的 GPU 耗时。下次启动生效。"),
+                "format_lists", false);
         header(tr("HUD probe", "HUD 探测"));
         note(tr("For mapping the game's HUD: leaves out a run of the frame's draws so you can see what disappears. "
                 + "Take a trace (the capture button) to see what each numbered draw is. Needs the HUD on screen.",
