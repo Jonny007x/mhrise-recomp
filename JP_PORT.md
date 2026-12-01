@@ -5,8 +5,9 @@ itself a fork of [IamWilmar/mhrise-recomp](https://github.com/IamWilmar/mhrise-r
 It targets the **Japanese** release of Monster Hunter Rise at **v16.0.1**
 (title ID `0100559011740000`) instead of the Western release (`0100B04011742000`).
 
-> Status: **unverified build**. The code changes below are complete, but this fork has not been
-> built or run on a device yet. Expect to debug. See "Known risks" before investing time.
+> Status: **built, not yet run on a device**. The APK compiles and signs on Windows
+> (see "Building on Windows"), but no Japanese game dump was available to validate the address
+> table. Expect to debug. See "Known risks" before investing time.
 
 ## Why a fork was needed
 
@@ -43,13 +44,50 @@ The repo carries GitHub Actions workflows, so no local Android SDK is required:
 - `release.yml` — runs on `v*` tags; needs two repository secrets (`RELEASE_KEYSTORE_B64`,
   `RELEASE_KS_PASS`) and produces signed APKs attached to the release.
 
-Local build (needs Android SDK + NDK 28.2.13676358, JDK 17+, CMake 3.22+):
+Local build (needs Android SDK + NDK 28.2.13676358, JDK 11+, CMake 3.22+):
 
 ```bash
 tools/setup.sh
-tools/shaders.sh
+tools/shaders.sh      # optional: shaders/spirv.h is already in the tree
+tools/build_ffmpeg.sh # optional: MP4/H.264 fallback used when MediaExtractor finds no tracks
 tools/build_apk.sh
 ```
+
+## Building on Windows (Git Bash / MSYS2)
+
+Verified end to end: `build/mhriseport.apk`, 24.6 MB, v3-signed. Four Windows-specific issues had
+to be handled; `tools/build_apk.sh` carries the last one as a small `WIN` branch.
+
+1. **Use POSIX paths for the SDK variables.** `ANDROID_HOME=F:/Android-SDK` breaks the build:
+   the `:` inside `F:` is a PATH separator, so `$NDK/toolchains/...` gets torn apart in `PATH`
+   and configure/ffmpeg report `aarch64-linux-android30-clang: command not found`. MSYS converts
+   POSIX arguments (`/f/...`) to Windows paths when it starts a native tool, so:
+
+   ```bash
+   export ANDROID_HOME=/f/Android-SDK
+   export NDK_DIR=/f/Android-SDK/ndk/28.2.13676358
+   export CMAKE_GENERATOR=Ninja      # otherwise CMake picks NMake and fails
+   export PATH="/f/Android-SDK/cmake/4.1.2/bin:<repo>/build-tools-bin:$PATH"
+   ```
+
+2. **`d8`/`apksigner` exist only as `.bat`.** The script calls `"$BT/d8"` and `"$BT/apksigner"`,
+   so two three-line shell shims were added next to the `.bat` files
+   (`build-tools/35.0.0/d8`, `build-tools/35.0.0/apksigner`) which `exec` the `.bat`.
+
+3. **No native `zip` in Git Bash.** `build-tools-bin/zip` is a small Python shim. It must **append**
+   when the target exists — `build_apk.sh` adds `lib/ classes.dex assets/` to the `base.apk` that
+   `aapt2` produced, so a shim that opens the file with mode `w` silently throws away
+   `AndroidManifest.xml` and `resources.arsc`, and `apksigner` then fails with
+   "Missing AndroidManifest.xml".
+
+4. **`cmd.exe` command-line limit.** `d8.bat` runs through `cmd.exe` (8191 characters), which the
+   ~70 `.class` paths exceed: "命令行太长" / "The command line is too long". On Windows the class
+   list is written to an `@argfile` with Windows-style paths instead (the `WIN` branch in
+   `tools/build_apk.sh`); D8 does not accept a bare directory as input.
+
+Additionally: the NDK xz release and boost are extracted with Python (`tarfile`), because the
+Git Bash `tar` has no xz support, and boost must end up as `third_party/boost/libs/*/include`
+(CMake globs that path).
 
 ## Known risks — read before use
 

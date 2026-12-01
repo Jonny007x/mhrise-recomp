@@ -11,6 +11,7 @@ SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
 NDK="${NDK_DIR:-$SDK/ndk/28.2.13676358}"
 case "$(uname -s)" in
   Darwin) HOST_TAG=darwin-x86_64 ;;
+  MINGW*|MSYS*|CYGWIN*) HOST_TAG=windows-x86_64 ;;
   *) HOST_TAG=linux-x86_64 ;;
 esac
 TCB="$NDK/toolchains/llvm/prebuilt/$HOST_TAG"

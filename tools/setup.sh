@@ -9,8 +9,12 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TP="$ROOT/third_party"
 mkdir -p "$TP"
 
+# CN mirror: GitHub direct can be reset in mainland China; gh-proxy mirrors both git and releases.
+GH_PROXY="${GH_PROXY:-https://gh-proxy.com/}"
+mirror() { case "$1" in https://github.com/*) echo "${GH_PROXY}$1";; *) echo "$1";; esac; }
+
 clone() {  # <folder> <repo> <tag>: shallow clone of a fixed version
-  [ -d "$TP/$1" ] || git clone -q --depth 1 --branch "$3" "$2" "$TP/$1"
+  [ -d "$TP/$1" ] || { echo "cloning $1 ($3) ..."; git clone -q --depth 1 --branch "$3" "$(mirror "$2")" "$TP/$1"; }
 }
 
 # Eden's shader recompiler isn't fetched any more: it's kept, with this project's changes, in runtime/eden.
@@ -28,7 +32,7 @@ if [ ! -d "$TP/boost" ]; then
   mkdir -p "$tmp"
   # GitHub sometimes answers 502 for a moment: retry instead of failing the build.
   curl -fsSL --retry 5 --retry-delay 10 --retry-all-errors -o "$tmp/boost.tar.xz" \
-    https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-cmake.tar.xz
+    "$(mirror https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-cmake.tar.xz)"
   if tar --version 2> /dev/null | grep -q GNU; then
     tar xf "$tmp/boost.tar.xz" -C "$tmp" --wildcards --wildcards-match-slash '*/libs/*/include/*'
   else

@@ -36,6 +36,11 @@ JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 4)}"
 for need in "$NDK/build/cmake/android.toolchain.cmake" "$BT/aapt2" "$JAR"; do
   [ -e "$need" ] || { echo "missing: $need (see README: Building)" >&2; exit 1; }
 done
+
+# Windows (Git Bash/MSYS): d8.bat goes through cmd.exe, whose 8191-character command line limit is exceeded by the list
+# of ~70 .class paths. On Windows that list is handed to d8 in an @argfile instead (see the d8 call below).
+WIN=0
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WIN=1 ;; esac
 [ -d "$ROOT/third_party/sirit" ] || { echo "run tools/setup.sh first" >&2; exit 1; }
 
 mkdir -p "$BUILD"
@@ -54,7 +59,15 @@ mkdir -p "$STAGE/lib/arm64-v8a" "$STAGE/classes"
 # Start screen (SetupActivity: find the user's game files, then start): javac + d8 into classes.dex.
 python3 "$ROOT/tools/mod_archive_dependency.py" "$STAGE"
 javac -Xlint:-options --release 11 -encoding UTF-8 -classpath "$JAR:$STAGE/mod-archive.jar" -d "$STAGE/classes" $(find "$ROOT/android/java" -name '*.java')
-"$BT/d8" --release --min-api 30 --lib "$JAR" --output "$STAGE" "$STAGE/mod-archive.jar" $(find "$STAGE/classes" -name '*.class')
+if [ "$WIN" = 1 ]; then
+  # d8.bat runs through cmd.exe (8191-char command line limit), so the ~70 class paths go in an @argfile. Their paths
+  # must be Windows style: /c/... -> c:/...
+  find "$STAGE/classes" -name '*.class' | sed -E 's|^/([a-zA-Z])/|\1:/|' > "$STAGE/d8-classes.txt"
+  D8_CLASSES=("@$STAGE/d8-classes.txt")
+else
+  mapfile -t D8_CLASSES < <(find "$STAGE/classes" -name '*.class')
+fi
+"$BT/d8" --release --min-api 30 --lib "$JAR" --output "$STAGE" "$STAGE/mod-archive.jar" "${D8_CLASSES[@]}"
 cp "$BUILD/libnier.so" "$BUILD/libnnsdk.so" "$STAGE/lib/arm64-v8a/"
 # libadrenotools' hooks (a driver of the user's own, runtime/src/nnsdk/nvn/driver.h): they must be in nativeLibraryDir.
 cp $(find "$BUILD/adrenotools" -name 'lib*hook*.so') "$STAGE/lib/arm64-v8a/"
