@@ -8,6 +8,9 @@ It targets the **Japanese** release of Monster Hunter Rise at **v16.0.1**
 > Status: **built, not yet run on a device**. The APK compiles and signs on Windows
 > (see "Building on Windows"), but no Japanese game dump was available to validate the address
 > table. Expect to debug. See "Known risks" before investing time.
+>
+> Build output: `build/mhriseport.apk` — 25,889,129 bytes, signed (APK Signature Scheme v3),
+> minSdk 30 / targetSdk 33, FFmpeg video fallback linked in.
 
 ## Why a fork was needed
 
@@ -88,6 +91,18 @@ to be handled; `tools/build_apk.sh` carries the last one as a small `WIN` branch
 Additionally: the NDK xz release and boost are extracted with Python (`tarfile`), because the
 Git Bash `tar` has no xz support, and boost must end up as `third_party/boost/libs/*/include`
 (CMake globs that path).
+
+`tools/build_ffmpeg.sh` needed three more Windows fixes (all in the script now):
+
+- there is no `make` in Git Bash — the NDK's `prebuilt/windows-x86_64/bin/make.exe` is used;
+- `make.exe` cannot follow the POSIX absolute paths configure writes, so `Makefile`'s include line
+  and `SRC_PATH`/`prefix` in `ffbuild/config.mak` are rewritten to `c:/…`. Its `install-headers`
+  target still leaves `libavutil` and the generated `avconfig.h`/`config.h` behind; they are copied
+  from `libavutil/*.h` and the build directory, otherwise `avcodec.h` fails on
+  `libavutil/samplefmt.h`;
+- the host-cc probe dies with "Host compiler lacks C11 support" (no host compiler at all), so the
+  NDK cross compiler is passed as `--host-cc`; nothing host-side is built with
+  `--disable-programs`.
 
 ## Known risks — read before use
 
