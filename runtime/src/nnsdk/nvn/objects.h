@@ -84,12 +84,15 @@ struct Texture {
     uint32_t layers = 1;
     bool vk_failed = false;    // no se pudo crear en Vulkan (formato sin soporte…): no reintentar
     bool mutable_format = true;  // imagen con MUTABLE_FORMAT: admite vistas con otro formato (ejecutor)
+    uint8_t view_formats = 0;    // format_lists: how many of `view_format` the image was created with (0: no list)
+    VkFormat view_format[3] = {};
     uint64_t retry_frame = 0;  // sin memoria al crearla: no se reintenta antes de este frame
     bool gpu_written = false;  // ha sido render target o destino de una copia: no se sube de la CPU
     // Último frame del ejecutor en que fue render target, y si también lo fue en uno de los dos anteriores (se redibuja
     // cada frame: un draw que no se dibuje uno de ellos sale en el siguiente; ver las pipelines en segundo plano).
     uint64_t rt_frame = 0;
     uint64_t gpu_write_frame = 0;  // last executor frame the GPU wrote it (any way)
+    uint64_t used_frame = 0;       // last executor frame anything asked for its image (memory_saver)
     uint32_t returned = 0;         // times its level 0 went back to its memory (linear: the CPU reads it, executor.cpp)
     bool rt_recurring = false;
     bool storage_image = false;  // la imagen se creó con STORAGE: se puede enlazar como imagen (ejecutor)

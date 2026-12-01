@@ -677,6 +677,11 @@ final class SettingsMenu {
                 tr("Smaller caches, as on a phone with less than 5 GB (it's already like that there). Takes effect on the "
                         + "next start.", "减小缓存。内存不足 5 GB 的设备默认启用。下次启动生效。"),
                 "low_memory", false);
+        flag(tr("Memory saver", "内存回收"),
+                tr("When the phone has less than 800 MB free, textures nothing has drawn for 20 seconds are let go and "
+                        + "loaded again when they're needed (a short hitch then). For phones where Android closes the game "
+                        + "after a few hunts. Applies at once.", "设备可用内存低于 800 MB 时，释放 20 秒内未使用的纹理，需要时重新加载（届时可能短暂卡顿）。适用于连续狩猎几次后游戏被系统关闭的设备。立即生效。"),
+                "memory_saver", false);
         flag(tr("Shader warm-up", "着色器预热"),
                 tr("At start it builds the pipelines seen in earlier runs, so they don't drop frames when they appear. "
                         + "Takes effect on the next start.", "启动时编译之前用过的管线，减少它们再次出现时的卡顿。下次启动生效。"),
@@ -976,6 +981,13 @@ final class SettingsMenu {
         }
         String next = tr(" Takes effect on the next start.", "下次启动生效。");
         note(tr("For testing drivers and sending logs. If the game looks right, leave all of this as it is.", "用于测试驱动和收集日志。画面正常时可保留默认设置。"));
+        flag(tr("Texture format lists (test)", "纹理格式列表（测试）"),
+                tr("Tells the GPU driver which formats each texture is read as, so it can keep textures compressed in memory "
+                        + "(UBWC on Adreno, AFBC on Mali): maybe less GPU time. Compare the GPU time with it off and on. "
+                        + "Takes effect on the next start.",
+                        "告诉 GPU 驱动每个纹理会以哪些格式读取，使其能在内存中保持压缩（Adreno 的 UBWC、Mali 的 AFBC），可能降低 GPU 耗时。"
+                        + "请对比开关前后的 GPU 耗时。下次启动生效。"),
+                "format_lists", false);
         header(tr("HUD probe", "HUD 探测"));
         note(tr("For mapping the game's HUD: leaves out a run of the frame's draws so you can see what disappears. "
                 + "Take a trace (the capture button) to see what each numbered draw is. Needs the HUD on screen.",
@@ -2483,7 +2495,7 @@ final class SettingsMenu {
         "no_dynamic_state", "astc_cache_in_data_folder", "bc_astc", "aspect_16_10", "aspect_21_9", "aspect_4_3", "aspect_stretch", "bindless_arrays", "breadcrumbs",
         "capture_button", "count_check", "depth_gequal", "dock_mode", "effects_lower", "effects_lowest", "fast_depth", "fps_20", "fps_25", "fps_40",
         "fps_45", "gpu_occlusion", "hud_battery", "hud_cpu", "hud_frametime", "hud_gpu", "hud_ram", "hud_shaders", "no_hud_battery", "no_hud_cpu",
-        "no_hud_frametime", "no_hud_gpu", "no_hud_ram", "no_hud_shaders", "lsfg_no_guard", "keep_dead_functions", "log_lines", "low_memory", "model_detail_high", "model_detail_low", "draw_distance_75", "draw_distance_50", "draw_distance_33", "draw_distance_25",
+        "no_hud_frametime", "no_hud_gpu", "no_hud_ram", "no_hud_shaders", "lsfg_no_guard", "keep_dead_functions", "log_lines", "low_memory", "memory_saver", "model_detail_high", "model_detail_low", "draw_distance_75", "draw_distance_50", "draw_distance_33", "draw_distance_25",
         "model_detail_lowest", "model_detail_min", "no_adpf", "no_af", "no_affinity", "no_ao", "no_async_shaders", "no_bindless_arrays", "no_bloom",
         "no_chromatic_aberration", "no_depth_of_field", "no_dynamic_resolution", "dynres_wide", "no_dynamic_shadows",
         "no_effect_ssr", "no_film_grain", "no_foliage_sway", "no_fps", "no_fsr", "no_fxaa", "no_god_rays",

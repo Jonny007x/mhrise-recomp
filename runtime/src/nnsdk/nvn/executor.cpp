@@ -763,6 +763,22 @@ public:
     // reservar ni soltar memoria en cada cambio (cada arena guarda sus trozos para su siguiente turno). El viejo
     // solo espera a la GPU unos pocos envíos (nada nuevo lo enlaza), así que dos bastan.
     static constexpr VkDeviceSize kGenerationLimit = 256ull << 20;
+    // Phones of 8 GB or less: 128 MB each. A generation fills in hundreds of frames, not one, so it only changes
+    // twice as often; the 270 MB it saves is what such a phone runs out of after a few hunts (a Mali-G615 with
+    // 400-600 MB available and the cache at 544 MB, killed for memory)
+    static VkDeviceSize generation_limit() {
+        static const VkDeviceSize limit = [] {
+            long long kb = 0;
+            if (FILE* f = fopen("/proc/meminfo", "r")) {
+                if (fscanf(f, "MemTotal: %lld kB", &kb) != 1) kb = 0;
+                fclose(f);
+            }
+            const bool small = kb > 0 && kb <= 9ll * 1024 * 1024;
+            NVN_LOG("vertex cache: %s MB generations (%lld MB of RAM)\n", small ? "128" : "256", kb >> 10);
+            return small ? kGenerationLimit / 2 : kGenerationLimit;
+        }();
+        return limit;
+    }
     // Lleno, lo nuevo se copia en cada draw (al staging) hasta el cambio de generación (o el vaciado): como mucho
     // uno cada tantos frames, para que lo que no cabe no tire en cada frame lo que sí cabe. Sin generaciones el
     // vaciado solo puede hacerse con la GPU parada: el envío en curso se parte (al cargar la fábrica un solo envío
@@ -840,7 +856,7 @@ public:
     }
     bool needs_reset(uint64_t frame) const { return full_ && frame >= reset_frame_ + kResetEvery; }
     VkDeviceSize bytes() const { return gens_[0].arena.bytes() + gens_[1].arena.bytes(); }  // perfil
-    void set_generations(bool on) { limit_ = on ? kGenerationLimit : kArenaLimit; }
+    void set_generations(bool on) { limit_ = on ? generation_limit() : kArenaLimit; }
     // Con generaciones, entre draws (nadie guarda punteros a entradas): si toca, lo de ahora se queda para la GPU
     // hasta el envío `last_submit` (el que se está grabando) y se sigue en la otra generación, vacía. Las entradas
     // se olvidan (también lo dinámico, como al vaciar) y se vuelven a copiar al usarse. false si la otra
@@ -953,7 +969,7 @@ private:
     };
     Generation gens_[2];
     int active_ = 0;
-    VkDeviceSize limit_ = kGenerationLimit;
+    VkDeviceSize limit_ = generation_limit();
     bool full_ = false;  // se rechazó una copia por falta de sitio
     uint64_t reset_frame_ = 0;
 };
@@ -2243,6 +2259,8 @@ private:
     uint64_t pool_memo_generation_ = ~0ull;
     int pool_memo_next_ = 0;
     void reap_mirrors();
+    void trim_memory();
+    uint64_t trim_frame_ = 0;
     // Cuántos overlays tocan cada bloque de 64 KB (por hash: una colisión solo hace mirar el mapa). Casi todas las
     // búsquedas fallan, y así se descartan sin recorrer el mapa. Todo cambio de overlays_ pasa por aquí.
     uint32_t overlay_filter_[1 << 16] = {};
@@ -2860,6 +2878,7 @@ void Executor::begin() {
         buffer_cache_.reap(completed_.load(std::memory_order_acquire), generations_);
         reap_retired();
         reap_mirrors();
+        trim_memory();
     }
     while (f.pools.size() > kKeptDescriptorPools) {  // como el staging: no guardar el pico de un envío enorme
         vkDestroyDescriptorPool(vk()->device, f.pools.back(), nullptr);
@@ -4147,6 +4166,7 @@ void Executor::apply(const Command& c) {
 // --- Imágenes ---
 
 bool Executor::ensure_image(Texture& t, VkCommandBuffer cmd) {
+    t.used_frame = frame_;
     if (t.image) return true;
     if (t.vk_failed || frame_ < t.retry_frame) return false;
     LoadTimer timer(*this, kLdImage);
@@ -4239,6 +4259,30 @@ bool Executor::ensure_image(Texture& t, VkCommandBuffer cmd) {
     // válida. Las de color sí se reinterpretan (NVN lo permite y no sabemos con qué formatos), y las comprimidas no
     // llevan UBWC: esas se quedan como estaban.
     t.mutable_format = !(depth && opt_.ubwc);
+    // format_lists: a color image says which formats its views will have, so the driver can keep it compressed (UBWC on
+    // the Adreno, AFBC on the Mali); with MUTABLE and no list, both may turn compression off. Players' logs over many
+    // hours show one reinterpretation in the whole game (a 16-bit float target read as 16-bit integers) besides the
+    // storage view of an sRGB image (its UNORM). An image with only its own format drops MUTABLE altogether; a view the
+    // list doesn't have gets the image's own format (in view(), below) and is logged. Block-compressed images get no
+    // compression either way and stay as they were.
+    VkImageFormatListCreateInfo format_list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
+    t.view_formats = 0;
+    const bool block = format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && format <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
+    if (t.mutable_format && !depth && !block && NVN_FLAG("format_lists")) {
+        t.view_format[t.view_formats++] = format;
+        if (extended_usage) t.view_format[t.view_formats++] = storage_format(format);
+        if (format == VK_FORMAT_R16_SFLOAT) t.view_format[t.view_formats++] = VK_FORMAT_R16_UINT;
+        if (t.view_formats == 1) {
+            t.mutable_format = false;
+        } else if (!c->image_format_list) {
+            t.view_formats = 0;  // (no list without the extension: MUTABLE as before)
+        } else {
+            format_list.viewFormatCount = t.view_formats;
+            format_list.pViewFormats = t.view_format;
+            format_list.pNext = ii.pNext;
+            ii.pNext = &format_list;
+        }
+    }
     if (t.mutable_format) ii.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
     if (extended_usage) ii.flags |= VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
     ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -5166,6 +5210,14 @@ VkImageView Executor::view(Texture& t, const TextureViewDesc& requested, bool at
                            static_cast<bcn::Kind>(t.bcn)) ? plain : vi.format;
             }
             if (is_depth_format(want) && is_depth_format(vi.format)) want = vi.format;  // (depth widened to 32 bits: as is)
+            if (t.view_formats && std::find(t.view_format, t.view_format + t.view_formats, want) ==
+                                      t.view_format + t.view_formats) {
+                static std::set<std::pair<int, int>> told;
+                if (told.insert({t.desc.format, v.format}).second)
+                    NVN_LOG("format_lists: view 0x%x of a 0x%x texture isn't in its list, so it gets the texture's format\n",
+                            v.format, t.desc.format);
+                want = vi.format;
+            }
             if (t.mutable_format) vi.format = want;
         }
     if (storage) {
@@ -12090,6 +12142,54 @@ long available_kb() {
     return kb;
 }
 }  // namespace
+
+// memory_saver: with the phone short of memory (an 8 GB Dimensity after two or three hunts: 300-500 MB free, then Android's
+// low memory killer), the GPU copies of textures nothing asked for in the last 20 seconds go, and so do the mirrors no
+// submit read in the last second. The texels are still in the game's memory: the next use makes the image again and
+// uploads it, as the first time (a short hitch when coming back to them instead of the game getting killed). Anything
+// the GPU wrote stays. Checked every two seconds, only below the line.
+void Executor::trim_memory() {
+    if (frame_ < trim_frame_ || !NVN_FLAG("memory_saver")) return;
+    trim_frame_ = frame_ + 60;
+    constexpr long kBelowKb = 800 * 1024;
+    const long kb = available_kb();
+    if (kb < 0 || kb > kBelowKb) return;
+    std::vector<Texture*> idle;
+    g_textures.find_if([&](const void*, Texture& t) {
+        if (t.image && t.memory.memory && t.storage && t.uploaded && !t.gpu_written && t.gpu_bytes >= (256u << 10) &&
+            t.used_frame + 600 < frame_)
+            idle.push_back(&t);
+        return false;
+    });
+    uint64_t texture_bytes = 0;
+    for (Texture* t : idle) {
+        texture_bytes += t->gpu_bytes;
+        retire_texture(*t);
+        // A new serial, as after nvnTextureInitialize: the views of the old image go with it in reap_retired, and the
+        // next use makes new ones. Not uploaded: whatever asks for it uploads all of it.
+        t->serial = next_texture_serial();
+        t->uploaded = false;
+        t->level_hash_image = VK_NULL_HANDLE;
+    }
+    const uint64_t done = completed_.load(std::memory_order_acquire);
+    uint64_t mirror_bytes = 0;
+    for (auto it = mirrors_.begin(); it != mirrors_.end();)
+        if (it->second.used_frame + 30 < frame_ && it->second.used_submit <= done) {
+            const uint64_t bytes = it->second.size * (it->second.direct ? Mirror::kVersions : 1);
+            mirror_bytes += bytes;
+            mirror_bytes_ -= bytes;
+            destroy_mirror(it->second);
+            it = mirrors_.erase(it);
+        } else {
+            ++it;
+        }
+    if (idle.empty() && !mirror_bytes) return;
+    static int logged = 0;
+    if (logged++ < 40)
+        NVN_LOG("low on memory (%ld MB free): let go of %zu idle textures (%llu MB) and %llu MB of mirrors\n", kb / 1024,
+                idle.size(), static_cast<unsigned long long>(texture_bytes >> 20),
+                static_cast<unsigned long long>(mirror_bytes >> 20));
+}
 
 // La pipeline de la clave si el precalentado ya la creó. Si la está creando ahora, se espera como mucho 20 ms (crearla aquí
 // costaría lo mismo); si no llega, la crea el ejecutor y el hilo tira la suya. En cualquier otro caso se anota que la
