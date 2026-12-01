@@ -73,6 +73,17 @@ operations are on with PanVK (`short_subgroups`).
 **Magenta clothes.** Texture streaming chooses mips from GPU-written data. With `use_return` on, everything the GPU
 writes comes back and the mips load. It's off by default because of its cost.
 
+**Monster and gathering icons off to the right on the detailed map** (Display → HUD shape → Original, any shape but
+16:9). `snow.gui.GuiQuestMapDetailWindow.updateMapPos` works out the map's corner, `MapLeftTopPos`, as if the 1920 wide
+canvas covered the whole wider window: `(x + 240) * 1920 / 2400` at 20:9, so every icon placed from it
+(`convertToDetailMapPos`) sat about 100 units right while the map picture stayed put. Found by dumping the window's
+fields at both HUD shapes: only that corner differed. The corner is put back after each `updateMapPos`
+(`loader/map_fix.cpp`); the minimap and the start menu's map were always right. Stretched doesn't need it.
+
+**HUD layout editor with no frames in dock mode.** At a wide shape the docked window is 1920 wide with fewer lines
+(1920x864 at 20:9), and the editor only took the game's interface at 720 or 1080 lines. It now takes any interface
+target at least 1280x720 and as wide as 16:9.
+
 ## Hangs and crashes
 
 **GPU hang while mining or attacking** (Dimensity 8300, Mali-G615). Breadcrumbs pointed at compute shader

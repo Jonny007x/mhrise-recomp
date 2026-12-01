@@ -4263,7 +4263,7 @@ bool Executor::ensure_image(Texture& t, VkCommandBuffer cmd) {
     // válida. Las de color sí se reinterpretan (NVN lo permite y no sabemos con qué formatos), y las comprimidas no
     // llevan UBWC: esas se quedan como estaban.
     t.mutable_format = !(depth && opt_.ubwc);
-    // format_lists: a color image says which formats its views will have, so the driver can keep it compressed (UBWC on
+    // Format lists (no_format_lists turns them off): a color image says which formats its views will have, so the driver can keep it compressed (UBWC on
     // the Adreno, AFBC on the Mali); with MUTABLE and no list, both may turn compression off. Players' logs over many
     // hours show one reinterpretation in the whole game (a 16-bit float target read as 16-bit integers) besides the
     // storage view of an sRGB image (its UNORM). An image with only its own format drops MUTABLE altogether; a view the
@@ -4272,7 +4272,7 @@ bool Executor::ensure_image(Texture& t, VkCommandBuffer cmd) {
     VkImageFormatListCreateInfo format_list{VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO};
     t.view_formats = 0;
     const bool block = format >= VK_FORMAT_BC1_RGB_UNORM_BLOCK && format <= VK_FORMAT_ASTC_12x12_SRGB_BLOCK;
-    if (t.mutable_format && !depth && !block && NVN_FLAG("format_lists")) {
+    if (t.mutable_format && !depth && !block && !NVN_FLAG("no_format_lists")) {
         t.view_format[t.view_formats++] = format;
         if (extended_usage) t.view_format[t.view_formats++] = storage_format(format);
         if (format == VK_FORMAT_R16_SFLOAT) t.view_format[t.view_formats++] = VK_FORMAT_R16_UINT;
@@ -8142,8 +8142,8 @@ void Executor::end_hud_frame() {
     // How much the game's frame is stretched to the picture (none when the game renders at the picture's shape itself)
     const float shape = g_picture_aspect.load(std::memory_order_relaxed) / g_output_aspect.load(std::memory_order_relaxed);
     // Only a 16:9 interface stretched over a wider picture is narrowed back; when the game fits it to the window patch's
-    // shape itself, what it draws is left as it is. <data>/hud_stretch (live, Display → Wide picture → Stretched, HUD
-    // stretched): stretched with the picture, as it was
+    // shape itself, what it draws is left as it is. <data>/hud_stretch (live, Display → HUD shape → Stretched):
+    // stretched with the picture, as it was
     hud_squeeze_ = !hud_ui_wide_ && std::fabs(shape - 1.0f) > 0.01f && !NVN_FLAG("hud_stretch") ? shape : 1.0f;
     hud_run_ = hud::Box();
     hud_run_piece_ = -1;

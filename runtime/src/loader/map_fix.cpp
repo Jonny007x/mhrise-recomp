@@ -1,4 +1,4 @@
-// The detailed map with the game's window at another shape (game_window.cpp, Display → Wide picture → Wider view).
+// The detailed map with the game's window at another shape (game_window.cpp, Display → HUD shape → Original).
 // snow.gui.GuiQuestMapDetailWindow places every icon from MapLeftTopPos (convertToDetailMapPos: the map's corner plus
 // the icon's place on it), and updateMapPos works that corner out from the map picture's place, baseMapPos, through
 // the screen: at a window wider than 16:9 it comes out as if the 1920 wide canvas were spread over the whole window.
