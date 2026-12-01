@@ -419,6 +419,17 @@ Settings → **Mods & cheats** does the same from the app: **Add a mod (.zip)** 
 finds the `romfs`/`cheats` folders inside, or a bare `natives/...` tree), and each mod gets an on/off row and can be
 removed. `exefs` patches aren't used.
 
+PC resource mods are converted to the Switch game's formats when they're added, whether loose (`natives/STM/...`) or
+packed for Fluffy Mod Manager (`re_chunk_000.pak.patch_00y.pak`). A `.pak` that isn't in a `romfs` folder is checked
+against the game first: one holding Switch game files goes in as it is, and when its files tell neither way the app
+asks whether it's a PC or a Switch mod. Converted mods and those get the patch numbers
+after the game's own, renumbered at each start so they never clash. A `.pak` only keeps hashes of its file names, so the
+first `.pak` mod downloads the PC game's file list (`mhrisePC.list`, from the
+[MonsterHunterRiseModding](https://github.com/mhvuze/MonsterHunterRiseModding) wiki) into the data folder; without
+internet, put that file there yourself. Prefabs and other RSZ files (`.pfb`, `.user`, `.scn`, `.rcol`) get the Switch
+game's class CRCs where the PC ones differ: a weapon prefab with stale ones leaves the game stuck when equipping the
+weapon, or black after *Continue*. PC mods added before this need adding again to get that.
+
 ### Lua scripts
 
 Builds with the Lua runtime (the releases; `LUA_LAB=1` in [Building](#building)) also run REFramework-style Lua mods:

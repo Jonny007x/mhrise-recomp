@@ -18,6 +18,9 @@ final class PcLooseMod {
             Pattern.compile(".*\\.(?:user\\.2|pfb\\.17|rcol\\.20|motlist\\.528|efx\\.2818730|mesh\\.2109148288|"
                     + "mdf2\\.23|chain\\.48|scn\\.20|clip\\.43|uvs\\.7|jcns\\.21|motfsm2\\.43|bnk\\.2\\.x64)$");
 
+    private static final Pattern RSZ = Pattern.compile(".*\\.(?:pfb\\.17|user\\.2|scn\\.20|rcol\\.20)$");
+    static int updated;  // files of the last convert() whose class CRCs were put to the Switch game's
+
     static Map<String, File> select(Map<String, File> files) throws IOException {
         String root = null;
         Map<String, File> selected = new TreeMap<>();
@@ -73,9 +76,22 @@ final class PcLooseMod {
         for (String rel : input.keySet())
             if (rel.endsWith(".bnk.2.x64"))
                 wanted.add(RisePak.hash(NSW + switchBank(rel)));
+        for (String rel : input.keySet())
+            if (RSZ.matcher(rel).matches())
+                wanted.add(RisePak.hash(NSW + rel));
         Map<Long, RisePak.Entry> originals = RisePak.find(romfs, wanted);
         Map<String, File> result = new TreeMap<>();
         File compressed = new File(work, "base-entry");
+        // The CRCs the Switch game has for the classes in the files this mod replaces
+        Map<Integer, Integer> crcs = new HashMap<>();
+        for (String rel : input.keySet()) {
+            RisePak.Entry original = RSZ.matcher(rel).matches() ? originals.get(RisePak.hash(NSW + rel)) : null;
+            if (original == null)
+                continue;
+            original.extract(compressed);
+            RiseRsz.collect(Files.readAllBytes(compressed.toPath()), crcs);
+        }
+        updated = 0;
         for (Map.Entry<String, File> e : input.entrySet()) {
             String rel = e.getKey();
             File file = e.getValue();
@@ -93,6 +109,15 @@ final class PcLooseMod {
                 }
                 result.put(NSW + rel, converted);
                 continue;
+            }
+            if (RSZ.matcher(rel).matches() && !crcs.isEmpty()) {
+                byte[] bytes = Files.readAllBytes(file.toPath());
+                int n = RiseRsz.update(bytes, crcs);
+                if (n > 0) {
+                    file = File.createTempFile("rsz-", ".bin", work);
+                    Files.write(file.toPath(), bytes);
+                    updated++;
+                }
             }
             if (!rel.endsWith(".tex.28")) {
                 result.put(NSW + rel, file);

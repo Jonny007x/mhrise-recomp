@@ -202,7 +202,9 @@ public:
         {
             std::lock_guard lock(m_);
             const int64_t t = ahora_ns();
-            if (paused_ || !nnsdk::activity_state().foreground()) return nullptr;
+            // (in the background in a local play network the game runs on: its buffers go back at the reserve clock's
+            // pace, unheard)
+            if (!nnsdk::activity_state().running()) return nullptr;
             const int64_t last_cb = last_callback_ns_.load(std::memory_order_relaxed);
             if (size_t n = cont ? reloj_.frames(t, last_cb, kSampleRate) : 0) {  // audio_v1: sin reloj de reserva
                 reserva_frames_ += cola_.descartar(n);

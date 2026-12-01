@@ -76,6 +76,30 @@ final class ModArchive {
         return files;
     }
 
+    static void zstd(File path, File out) throws IOException {
+        long a = Archive.readNew();
+        try (OutputStream o = new FileOutputStream(out)) {
+            Archive.readSupportFormatRaw(a);
+            open(a, path);
+            if (Archive.readNextHeader(a) == 0)
+                throw new EOFException("Empty Zstandard frame");
+            ByteBuffer buf = ByteBuffer.allocateDirect(65536);
+            byte[] bytes = new byte[buf.capacity()];
+            while (true) {
+                buf.clear();
+                Archive.readData(a, buf);
+                int n = buf.position();
+                if (n == 0)
+                    break;
+                buf.flip();
+                buf.get(bytes, 0, n);
+                o.write(bytes, 0, n);
+            }
+        } finally {
+            Archive.free(a);
+        }
+    }
+
     static byte[] zstdPrefix(File path, int count) throws IOException {
         long a = Archive.readNew();
         try {

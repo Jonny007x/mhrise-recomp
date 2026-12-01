@@ -945,6 +945,17 @@ final class SettingsMenu {
             android.widget.Toast.makeText(activity, tr("Lua scripts reloaded.", "Lua 脚本已重新加载。"), android.widget.Toast.LENGTH_SHORT).show();
     }
 
+    // A mod's .pak that holds neither Switch game files nor any the PC file list names: only the person knows which
+    void askPakKind(android.net.Uri uri) {
+        show();
+        dropDown(tr("Is this .pak mod for PC or Switch?", "这个 .pak MOD 是 PC 版还是 Switch 版的？"),
+                new String[] {tr("PC (made for Fluffy Mod Manager)", "PC 版（Fluffy Mod Manager 用）"),
+                        tr("Switch (made for Eden, Yuzu or a Switch)", "Switch 版（Eden、Yuzu 或 Switch 用）")}, -1, k -> {
+                    dialog.dismiss();
+                    activity.importModAs(uri, k == 0 ? "pc" : "switch");
+                });
+    }
+
     // Game files changed: restart now (losing what isn't saved), or later from Mods & cheats
     void askRestart() {
         dropDown(tr("Restart to load the mod's game files? Progress since your last save is lost.",
@@ -2163,20 +2174,16 @@ final class SettingsMenu {
                         "在 MOD 界面中显示 Quest Loader 栏，与 PC 插件窗口相同：重新加载任务、即时开关单个任务，以及任务导出（将游戏任务"
                         + "保存为任务文件，位于游戏目录的 exported_quests）。关闭后，没有任务时不会运行。下次启动生效。"),
                 "no_quest_loader_ui", true);
-        action(tr("Add quest files or archives", "添加任务文件或压缩包"),
-                tr("One or more .json files, or a zip, 7z, RAR or TAR with them inside (in any folders). Everything picked "
-                        + "together makes one pack.", "选择一个或多个 .json 文件，或包含它们的 zip、7z、RAR、TAR 压缩包（任意目录结构）。一次选择的内容组成一个任务包。"),
-                () -> {
+        String[] from = {tr("From files or an archive", "从文件或压缩包"), tr("From a folder", "从文件夹")};
+        action(tr("Add quests", "添加任务"),
+                tr("Quest files (.json), picked one or several at a time, a zip, 7z, RAR or TAR with them inside, or a "
+                        + "folder with its subfolders (spawn/stage and the like). Each import is one pack.",
+                        "任务文件（.json，可一次选择多个）、包含它们的 zip、7z、RAR、TAR 压缩包，或文件夹（含 spawn/stage 等子文件夹）。"
+                        + "每次导入为一个任务包。"),
+                () -> dropDown(tr("Add quests", "添加任务"), from, -1, i -> {
                     dialog.dismiss();
-                    activity.importQuests(false);
-                });
-        action(tr("Add a folder", "添加文件夹"),
-                tr("A folder with quest files, its subfolders too (spawn/stage and the like). It becomes one pack.",
-                        "包含任务文件的文件夹（含子文件夹，如 spawn/stage），作为一个任务包导入。"),
-                () -> {
-                    dialog.dismiss();
-                    activity.importQuests(true);
-                });
+                    activity.importQuests(i == 1);
+                }));
         java.util.Map<Long, List<String>> clashes = QuestPacks.clashes(packs);
         for (java.util.Map.Entry<Long, List<String>> e : clashes.entrySet())
             note(tr("Quest ", "任务 ") + e.getKey() + tr(" is in ", " 同时存在于 ") + android.text.TextUtils.join(", ", e.getValue())

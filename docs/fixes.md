@@ -141,6 +141,11 @@ mixed each time. It's now one continuous queue (`audio_cola.h`).
 
 - **Two copies on one phone couldn't join each other.** They shared a console user and a UDP port. Now each data
   folder is its own user (`user_id.txt`); a busy port makes the second copy bind its own and map it (`ldn_net`).
+- **Everyone dropped from local play when one phone left the app for a moment.** The port parks the game while the
+  app is paused (another app, the notification shade, a call), as a Switch suspends it. In a network that stopped its
+  answers to the others: a host away 41 s lost all three players, one paused 11 s lost the session. In a local play
+  network the game now runs on in the background, unseen and unheard (`ActivityState::keep_running`, set by `ldn`),
+  and tells the game it still has the focus. The log also says why a player left or the host was lost.
 - **Touch layout sometimes not saved.** It now saves when editing finishes and again with `commit()` when the app
   pauses.
 - **Game files and data:** the game folder holds only `exefs`, `romfs` and the DLC. Saves, logs, the cache and

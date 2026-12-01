@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -190,14 +191,16 @@ final class ModFiles {
         PcLooseMod.prepareSlots(data);
     }
 
-    static String importArchive(ContentResolver cr, Uri uri, File data) throws IOException {
+    // kind: how a bare .pak is taken, "pc" or "switch" as the person said, or null to tell by its files
+    static String importArchive(ContentResolver cr, Uri uri, File data, String kind) throws IOException {
         try (InputStream in = cr.openInputStream(uri)) {
             if (in == null) throw new IOException("Cannot open archive");
-            return importArchive(in, displayName(cr, uri), data);
+            return importArchive(in, displayName(cr, uri), data, kind);
         }
     }
 
-    static synchronized String importArchive(InputStream source, String filename, File data) throws IOException {
+    static synchronized String importArchive(InputStream source, String filename, File data, String kind)
+            throws IOException {
         File mods = modsDir(data);
         Files.createDirectories(mods.toPath());
         File work = Files.createTempDirectory(mods.toPath(), ".import-").toFile();
@@ -205,18 +208,35 @@ final class ModFiles {
             File archive = new File(work, "archive");
             Files.copy(source, archive.toPath());
             Map<String, File> files = ModArchive.unpack(archive, work);
-            // A pack of mods (an archive of archives, as a Nexus collection or a shared folder comes): each one its own
-            List<String> inner = new ArrayList<>();
+            // A pack of mods (an archive of archives, as a Nexus collection or a shared folder comes, or several PC .pak
+            // mods in folders of their own): each one its own
+            List<String> inner = new ArrayList<>(), paks = new ArrayList<>();
             for (String n : files.keySet())
                 if (n.toLowerCase(Locale.ROOT).matches(".+\\.(?:zip|7z|rar)")) inner.add(n);
-            if (!inner.isEmpty() && inner.size() == files.size()) {
+                else if (PcPak.isBare(n)) paks.add(n);
+            if (inner.size() + paks.size() == files.size() && (!inner.isEmpty() || paks.size() > 1)) {
                 List<String> added = new ArrayList<>(), failed = new ArrayList<>();
                 File last = null;
                 for (String n : inner) {
                     String name = n.substring(n.lastIndexOf('/') + 1);
                     try (InputStream in = Files.newInputStream(files.get(n).toPath())) {
-                        added.add(importArchive(in, name, data));
+                        added.add(importArchive(in, name, data, kind));
                         last = lastImported;
+                    } catch (IOException e) {
+                        failed.add(name + ": " + e.getMessage());
+                    }
+                }
+                for (String n : paks) {
+                    int slash = n.lastIndexOf('/');
+                    String name = slash > 0 ? n.substring(n.lastIndexOf('/', slash - 1) + 1, slash) : filename;
+                    Map<String, File> one = new LinkedHashMap<>();
+                    one.put(n, files.get(n));
+                    try {
+                        File own = Files.createTempDirectory(work.toPath(), "pak-").toFile();
+                        added.add(installUnpacked(one, name + ".pak", data, own, kind));
+                        last = lastImported;
+                    } catch (PcPak.Unknown e) {
+                        failed.add(name + ": " + e.getMessage() + " (add it on its own to say which)");
                     } catch (IOException e) {
                         failed.add(name + ": " + e.getMessage());
                     }
@@ -225,7 +245,7 @@ final class ModFiles {
                 if (added.isEmpty()) throw new IOException(String.join("; ", failed));
                 return String.join("; ", added) + (failed.isEmpty() ? "" : ". Not added: " + String.join("; ", failed));
             }
-            return installUnpacked(files, filename, data, work);
+            return installUnpacked(files, filename, data, work, kind);
         } finally {
             deleteTree(work);
         }
@@ -233,16 +253,51 @@ final class ModFiles {
 
     static volatile File lastImported;  // (what the last import made: GameActivity says whether it needs a restart)
 
-    static String installUnpacked(Map<String, File> files, String filename, File data, File work) throws IOException {
+    static String installUnpacked(Map<String, File> files, String filename, File data, File work, String kind)
+            throws IOException {
         File dest = freeDir(data, folderName(filename, "Mod"));
         lastImported = dest;
         File staged = new File(work, "ready");
         Files.createDirectory(staged.toPath());
+        // A .pak on its own (not in a romfs folder) is told apart by what's in it. A Switch one holds the Switch game's
+        // files and goes in as it is; a PC one (made for Fluffy Mod Manager) is unpacked into the natives/STM files a
+        // loose version would have, and converted below. Either way it ends up with one .pak the app numbers.
+        List<String> paks = new ArrayList<>();
+        for (String n : files.keySet()) if (PcPak.isBare(n)) paks.add(n);
+        File switchPak = null;
+        if (!paks.isEmpty() && files.keySet().stream().noneMatch(n -> n.matches("(?i)(?:.*/)?(?:natives|romfs)/.+"))) {
+            File game = PcLooseMod.romfs(data);
+            List<File> pcPaks = new ArrayList<>(), switchPaks = new ArrayList<>();
+            files = new LinkedHashMap<>(files);
+            for (String n : paks) {
+                File pak = files.remove(n);
+                boolean nsw = kind != null ? kind.equals("switch") : PcPak.isSwitch(pak, game);
+                (nsw ? switchPaks : pcPaks).add(pak);
+            }
+            if (switchPaks.size() > 1 || (!switchPaks.isEmpty() && !pcPaks.isEmpty()))
+                throw new IOException("more than one .pak, not all PC ones. Add each Switch .pak as a mod of its own");
+            if (!pcPaks.isEmpty())
+                try {
+                    files.putAll(PcPak.unpack(pcPaks, data, work));
+                } catch (PcPak.Unknown e) {
+                    if (kind == null) throw e;
+                    throw new IOException("none of its files are in the PC game's file list, so none can be converted");
+                }
+            else switchPak = switchPaks.get(0);
+        }
         Map<String, File> pc = PcLooseMod.select(files);
         int scripts = stageFramework(files, staged);
         int quests = stageQuests(files, staged);
         String description;
-        if (!pc.isEmpty()) {
+        if (switchPak != null) {
+            File romfs = new File(staged, "romfs");
+            Files.createDirectory(romfs.toPath());
+            int slot = PcLooseMod.nextSlot(data, PcLooseMod.romfs(data));
+            Files.move(switchPak.toPath(), new File(romfs, PcLooseMod.name(slot)).toPath());
+            Files.write(new File(staged, PcLooseMod.MARKER).toPath(),
+                    Long.toString(PcLooseMod.nextOrder(data)).getBytes(StandardCharsets.UTF_8));
+            description = "Switch .pak";
+        } else if (!pc.isEmpty()) {
             File game = PcLooseMod.romfs(data);
             int slot = PcLooseMod.nextSlot(data, game);
             File romfs = new File(staged, "romfs");
@@ -251,6 +306,8 @@ final class ModFiles {
             Files.write(new File(staged, PcLooseMod.MARKER).toPath(),
                     Long.toString(PcLooseMod.nextOrder(data)).getBytes(StandardCharsets.UTF_8));
             description = count + " PC resources converted";
+            if (PcLooseMod.updated > 0)
+                description += " (" + PcLooseMod.updated + " brought up to the Switch game's class versions)";
             long inactive =
                     files.keySet().stream().filter(n -> n.matches("(?i)(?:.*/)?natives/stm/.+")).count() - pc.size();
             if (inactive > 0)
@@ -374,8 +431,7 @@ final class ModFiles {
                 questLoader |= l.endsWith("risequestloader.dll");
                 json |= l.endsWith(".json");
             }
-            if (pak) throw new IOException("a PC .pak mod. Only its loose files can be added (natives/STM: many mods offer "
-                    + "a loose or Fluffy Mod Manager version)");
+            if (pak) throw new IOException("a .pak next to other mod folders. Add the .pak mod and the rest separately");
             if (questLoader) throw new IOException("Quest Loader, which the port has built in: add the quest mods themselves "
                     + "in Mods & cheats → Custom quests");
             if (json) throw new IOException("no mod folders, only .json files. Quests? Add them in Mods & cheats → Custom quests");

@@ -754,6 +754,15 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     }
 
     private void importInto(int request, Uri uri) {
+        importInto(request, uri, null);
+    }
+
+    // A mod again, now that the person has said whether its .pak is for PC or Switch ("pc" or "switch")
+    void importModAs(Uri uri, String kind) {
+        importInto(IMPORT_MOD, uri, kind);
+    }
+
+    private void importInto(int request, Uri uri, String kind) {
         File data = SettingsMenu.gameFolder(this);
         if (uri == null || data == null) {
             new SettingsMenu(this, controls).show();
@@ -765,12 +774,17 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
             try {
                 if (request == IMPORT_MOD) {
                     ModFiles.lastImported = null;
-                    done = "Mod added: " + ModFiles.importArchive(getContentResolver(), uri, data);
+                    done = "Mod added: " + ModFiles.importArchive(getContentResolver(), uri, data, kind);
                 }
                 else if (request == IMPORT_CHEATS) done = "Cheats added: " + ModFiles.importCheats(getContentResolver(), uri, data);
                 else if (request == IMPORT_SHADERS) done = "Shader pack added: " + ShaderPack.install(getContentResolver(), uri, data);
                 else if (request == IMPORT_DRIVER) done = "Driver added: " + Drivers.unpack(this, uri) + ". Choose it in the list to use it.";
                 else done = "Lossless.dll imported (" + Drivers.importDll(this, uri, data) + "). It's used from the next start.";
+            } catch (PcPak.Unknown e) {
+                runOnUiThread(() -> {
+                    if (!isFinishing()) new SettingsMenu(this, controls).askPakKind(uri);
+                });
+                return;
             } catch (java.io.IOException | RuntimeException e) {
                 done = "Couldn't add it: " + e.getMessage();
             }

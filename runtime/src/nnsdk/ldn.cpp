@@ -68,6 +68,7 @@
 #include <thread>
 #include <vector>
 
+#include "nnsdk/activity.h"
 #include "nnsdk/ldn_net.h"
 #include "nnsdk/os.h"
 #include "nnsdk/types.h"
@@ -404,6 +405,7 @@ struct Link {
     int node = -1;           // host side: the station's node id (1..7)
     uint16_t version = kLinkVersion;  // the other end's (kLinkVersionV1: no UDP, no pings from the host's side)
     uint32_t address = 0;    // host side: its address
+    const char* why = "it left";  // host side: why it left, for the log
     std::atomic<bool> open{true};
     // UDP (below): the station's token, the hub server's relay pair and our secret (0: a direct link), where this
     // link's datagrams go (the relay, or the other console once known), and when we last heard the other end by UDP
@@ -462,6 +464,7 @@ void signal_change() {
 
 void set_state(State s) {
     if (g_state.exchange(s) == s) return;
+    nnsdk::activity_state().keep_running(s == State_AccessPointCreated || s == State_StationConnected);
     signal_change();
 }
 
@@ -731,7 +734,7 @@ void host_drop(const std::shared_ptr<Link>& link) {
     }
     ::close(link->fd);
     if (changed) {
-        printf("[ldn] player %d left\n", link->node);
+        printf("[ldn] player %d left (%s)\n", link->node, link->why);
         broadcast_info();
     }
 }
@@ -812,6 +815,7 @@ void host_serve(int fd, uint64_t generation, uint32_t relay_pair, uint64_t relay
            link->address >> 8 & 255, link->address & 255, link->version < kLinkVersion ? ", an older build: TCP only" : "");
     broadcast_info();
     int64_t last_ping = now_ms(), last_heard = now_ms();
+    link->why = "the network closed";
     while (g_generation == generation && link->open) {
         if (now_ms() - last_ping > kLinkPingMs) {
             link->send(kLinkPing, {});
@@ -819,16 +823,24 @@ void host_serve(int fd, uint64_t generation, uint32_t relay_pair, uint64_t relay
         }
         pollfd pf{fd, POLLIN, 0};
         if (poll(&pf, 1, 1000) == 0) {
-            if (now_ms() - last_heard > kLinkSilenceMs) break;
+            if (now_ms() - last_heard > kLinkSilenceMs) {
+                link->why = "nothing heard for 30 s";
+                break;
+            }
             continue;
         }
-        if (!read_frame(fd, &type, &p, kMaxLinkFrame, static_cast<int>(kLinkSilenceMs))) break;
+        if (!read_frame(fd, &type, &p, kMaxLinkFrame, static_cast<int>(kLinkSilenceMs))) {
+            link->why = "the connection closed";
+            break;
+        }
         last_heard = now_ms();
         if (type == kData && p.size() >= kDataHeader)
             host_route(link, link->address, get16(p.data() + 4), get32(p.data() + 6), get16(p.data() + 10),
                        p.data() + kDataHeader, p.size() - kDataHeader);
-        else if (type == kBye)
+        else if (type == kBye) {
+            link->why = "it left";
             break;
+        }
     }
     host_drop(link);
 }
@@ -1015,6 +1027,7 @@ void station_run(std::shared_ptr<Link> link, uint64_t generation) {
     uint8_t type;
     std::vector<uint8_t> p;
     int reason = DisconnectReason_SignalLost;
+    const char* why = "a send failed";
     int64_t last_ping = now_ms(), last_heard = now_ms();
     while (g_generation == generation && link->open) {
         if (now_ms() - last_ping > kLinkPingMs) {
@@ -1024,12 +1037,15 @@ void station_run(std::shared_ptr<Link> link, uint64_t generation) {
         pollfd pf{link->fd, POLLIN, 0};
         if (poll(&pf, 1, 1000) == 0) {
             if (link->version >= kLinkVersion && now_ms() - last_heard > kLinkSilenceMs) {  // (an older host never pings)
-                printf("[ldn] the host said nothing for %lld s\n", static_cast<long long>(kLinkSilenceMs / 1000));
+                why = "nothing heard for 30 s";
                 break;
             }
             continue;
         }
-        if (!read_frame(link->fd, &type, &p, kMaxLinkFrame, static_cast<int>(kLinkSilenceMs))) break;
+        if (!read_frame(link->fd, &type, &p, kMaxLinkFrame, static_cast<int>(kLinkSilenceMs))) {
+            why = "the connection closed";
+            break;
+        }
         last_heard = now_ms();
         if (type == kData && p.size() >= kDataHeader) {
             deliver(get32(p.data()), get16(p.data() + 4), get16(p.data() + 10), p.data() + kDataHeader,
@@ -1052,9 +1068,9 @@ void station_run(std::shared_ptr<Link> link, uint64_t generation) {
     g_links.clear();
     g_address = 0;
     g_disconnect_reason = reason;
-    printf("[ldn] disconnected from the host\n");
-    g_state = State_Station;
-    signal_change();
+    printf("[ldn] disconnected from the host (%s)\n",
+           reason == DisconnectReason_DestroyedByUser ? "it closed the network" : why);
+    set_state(State_Station);
 }
 
 // Hello, welcome: the station's place in the network
@@ -1405,6 +1421,7 @@ Result Initialize() {
 void Finalize() {
     leave(true);
     g_state = State_None;
+    nnsdk::activity_state().keep_running(false);
     g_state_event = nullptr;  // (the game destroys it afterwards)
 }
 

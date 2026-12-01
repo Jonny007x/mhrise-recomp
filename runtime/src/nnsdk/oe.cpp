@@ -140,7 +140,7 @@ namespace nn::oe {
 
 OperationMode GetOperationMode() { return nnsdk::docked() ? OperationMode_Console : OperationMode_Handheld; }
 PerformanceMode GetPerformanceMode() { return nnsdk::docked() ? PerformanceMode_Boost : PerformanceMode_Normal; }
-FocusState GetCurrentFocusState() { return g_activity.foreground() ? FocusState_InFocus : FocusState_Background; }
+FocusState GetCurrentFocusState() { return g_activity.running() ? FocusState_InFocus : FocusState_Background; }
 bool IsCpuOverclockEnabled() { return false; }
 
 // The handheld's 720p, or the TV's 1080p when docked.

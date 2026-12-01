@@ -97,6 +97,80 @@ final class RisePak {
                 }
             }
         }
+
+        // The whole file, unpacked.
+        void extract(File out) throws IOException {
+            if ((flags & 0x00ff0070L) != 0)
+                throw new IOException("Encrypted or unknown entry in " + pak.getName());
+            int method = (int) (flags & 15);
+            if (method > 2)
+                throw new IOException("Unknown PAK compression in " + pak.getName());
+            File raw = method == 0 ? out : new File(out.getPath() + ".packed");
+            try (RandomAccessFile in = new RandomAccessFile(pak, "r");
+                 OutputStream o = new FileOutputStream(raw)) {
+                in.seek(offset);
+                byte[] block = new byte[65536];
+                for (long left = method == 0 ? size : packed; left > 0;) {
+                    int k = (int) Math.min(left, block.length);
+                    in.readFully(block, 0, k);
+                    o.write(block, 0, k);
+                    left -= k;
+                }
+            }
+            if (method == 0)
+                return;
+            try {
+                if (method == 2)
+                    ModArchive.zstd(raw, out);
+                else {
+                    Inflater inflater = new Inflater(true);
+                    try (InputStream s = new InflaterInputStream(new FileInputStream(raw), inflater);
+                         OutputStream o = new FileOutputStream(out)) {
+                        byte[] block = new byte[65536];
+                        for (int k; (k = s.read(block)) > 0;) o.write(block, 0, k);
+                    } finally {
+                        inflater.end();
+                    }
+                }
+            } finally {
+                raw.delete();
+            }
+            if (out.length() != size)
+                throw new IOException("Damaged entry in " + pak.getName());
+        }
+    }
+
+    // Every row of one PAK's index, by path hash.
+    static Map<Long, Entry> entries(File pak) throws IOException {
+        Map<Long, Entry> result = new LinkedHashMap<>();
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(pak)))) {
+            byte[] header = new byte[16];
+            in.readFully(header);
+            ByteBuffer h = le(header);
+            if (h.getInt() != MAGIC)
+                throw new IOException(pak.getName() + " isn't a game .pak");
+            if (h.getInt() != 4)
+                throw new IOException(pak.getName() + " is an encrypted or newer .pak, which can't be read");
+            int count = h.getInt();
+            if (count < 0 || 16L + 48L * count > pak.length())
+                throw new IOException("Invalid PAK index: " + pak.getName());
+            byte[] row = new byte[48];
+            for (int i = 0; i < count; i++) {
+                in.readFully(row);
+                ByteBuffer t = le(row);
+                Entry e = new Entry();
+                e.pak = pak;
+                long key = t.getLong();
+                e.offset = t.getLong();
+                e.packed = t.getLong();
+                e.size = t.getLong();
+                e.flags = t.getLong();
+                if (e.offset < 16L + 48L * count || e.packed < 0 || e.size < 0 || e.offset > pak.length() - e.packed)
+                    throw new IOException("Invalid entry in " + pak.getName());
+                result.put(key, e);
+            }
+        }
+        return result;
     }
 
     // Scan each official index sequentially once. Later patch rows replace older rows.
