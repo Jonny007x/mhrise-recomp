@@ -307,7 +307,7 @@ LsfgPacer g_lsfg_pacer;
 // 7,5 y 60 fps el juego va a su velocidad (no a cámara lenta como NieR), pero forzar el intervalo 1 al presentar no
 // basta para 60: el limitador del juego seguía en 30. Con <datos>/60fps se le pone MaxFps 60 en cada present (el juego lo
 // vuelve a poner en 30 al cambiar de escena) y al quitarlo se le devuelve lo suyo.
-constexpr size_t kAppPointer = 0x12950348;      // via.Application* (dato de main)
+constexpr size_t kAppPointer = 0x129f6348;      // via.Application* (dato de main) — JP v16.0.1 (US + 0xA6000)
 constexpr size_t kLimiterLoad = 0x6b04828;      // ldr s1, [x19, #0x434]: el MaxFps que lee el limitador
 constexpr uint32_t kLimiterLoadCode = 0xBD443661;
 struct GameClock {  // App+0x41c..0x434
@@ -320,7 +320,7 @@ GameClock* game_clock() {
     static const bool known = [] {
         const bool ok = base && nnsdk::host().main_size > kAppPointer + 8 &&
                         *reinterpret_cast<const uint32_t*>(base + kLimiterLoad) == kLimiterLoadCode;
-        NVN_LOG("reloj del juego: %s\n", ok ? "MH Rise 16.0.1 (App en main+0x12950348)" : "no es el main conocido: sin tocar MaxFps");
+        NVN_LOG("reloj del juego: %s\n", ok ? "MH Rise 16.0.1 JP (App en main+0x129f6348)" : "no es el main conocido: sin tocar MaxFps");
         return ok;
     }();
     if (!known) return nullptr;
@@ -347,7 +347,7 @@ GameClock* game_clock() {
 // profundidad y el resto de la escena ya son de 1280x720, así que el ratio puede subir hasta llenarla. <datos>/resolution_576,
 // resolution_648 o resolution_720: la escena a 1024x576, 1152x648 o 1280x720 (720p de verdad, sin escalar del juego), y
 // la dinámica baja desde ahí con los mismos pasos. Sin ninguno, 960x540 como el juego.
-constexpr size_t kRendererPointer = 0x12950538;  // via.render.Renderer* (dato de main)
+constexpr size_t kRendererPointer = 0x129f6538;  // via.render.Renderer* (dato de main) — JP v16.0.1 (US + 0xA6000)
 constexpr size_t kRateField = 0x1a78;
 constexpr size_t kRateSetter = 0x78a0ea0;  // set_ImageQualityRate: adrp/ldr del Renderer y str s0, [x8, #0x1a78]
 constexpr uint32_t kRateSetterCode[3] = {0x90058588, 0xF9429D08, 0xBD1A7900};
@@ -393,7 +393,7 @@ volatile float* game_quality_rate() {
         const bool ok = base && nnsdk::host().main_size > kRendererPointer + 8 && code[0] == kRateSetterCode[0] &&
                         code[1] == kRateSetterCode[1] && code[2] == kRateSetterCode[2] &&
                         *reinterpret_cast<const uint32_t*>(base + kRateLoad) == kRateLoadCode;
-        NVN_LOG("resolución dinámica: %s\n", ok ? "MH Rise 16.0.1 (Renderer en main+0x12950538, ImageQualityRate en +0x1a78)"
+        NVN_LOG("resolución dinámica: %s\n", ok ? "MH Rise 16.0.1 JP (Renderer en main+0x129f6538, ImageQualityRate en +0x1a78)"
                                                 : "no es el main conocido: sin tocar la resolución");
         return ok;
     }();
@@ -404,6 +404,7 @@ volatile float* game_quality_rate() {
 
 // Desde el hilo que presenta, una vez por frame. period_ns: lo que dura un frame (el presupuesto).
 void dynamic_resolution(int64_t period_ns) {
+    if (NVN_FLAG("sin_hooks")) return;  // diagnóstico: no escribir la resolución del juego
     DynamicResolution& d = g_dynres;
     volatile float* rate = game_quality_rate();
     if (!rate) return;
@@ -540,6 +541,7 @@ int fps_cap() {
 // Pone el MaxFps del juego para ese límite (0: el suyo, de vuelta si se había cambiado). Devuelve los fps a los que va
 // el juego, o 0 si no se conoce su reloj. Desde el hilo que presenta.
 float game_max_fps(int cap) {
+    if (NVN_FLAG("sin_hooks")) return 0.0f;  // diagnóstico: no tocar el reloj del juego
     static float wanted = 30.0f;  // lo último que puso el juego
     static float ours = 0.0f;     // lo que pusimos nosotros (0: nada)
     static float logged = 0.0f;

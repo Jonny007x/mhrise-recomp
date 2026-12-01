@@ -41,9 +41,9 @@ namespace nvn {
 
 namespace {
 
-constexpr size_t kRendererPointer = 0x12950538;  // via.render.Renderer*
-constexpr size_t kShadowPointer = 0x12950580;    // the shadow system (what set_ShadowQuality talks to)
-constexpr size_t kLodPointer = 0x12950568;       // mesh LOD state (set_MeshQuality, set_ShaderLodGlobalValue)
+constexpr size_t kRendererPointer = 0x129f6538;  // via.render.Renderer*  (JP v16.0.1: US + 0xA6000)
+constexpr size_t kShadowPointer = 0x129f6580;    // the shadow system (what set_ShadowQuality talks to)
+constexpr size_t kLodPointer = 0x129f6568;       // mesh LOD state (set_MeshQuality, set_ShaderLodGlobalValue)
 
 constexpr size_t kShadowSetter = 0x7564f1c;  // void (shadows*, uint32_t size)
 constexpr size_t kShadowSize = 348;
@@ -78,7 +78,7 @@ constexpr size_t kDynamicShadowSetter = 0x7930a18;  // void (Renderer*, bool)
 
 // GPU occlusion culling: UseGpuOcclusionCulling, byte +0x1d of the object behind GOT main+0x12674d08 (the loader fills
 // the entry: entry -> global variable -> object; get_ thunk main+0x72874)
-constexpr size_t kOcclusionGot = 0x12674d08;
+constexpr size_t kOcclusionGot = 0x1271b7e8;  // JP v16.0.1: US 0x12674d08 + 0xA6000
 
 const uint8_t* known_main() {
     static const uint8_t* base = [] () -> const uint8_t* {
@@ -345,6 +345,7 @@ void culling_switches(const uint8_t* base) {
 }  // namespace
 
 void game_tweaks() {
+    if (NVN_FLAG("sin_hooks")) return;  // diagnóstico: no escribir ningún ajuste del juego
     const uint8_t* base = known_main();
     if (!base) return;
     shadows(base);
