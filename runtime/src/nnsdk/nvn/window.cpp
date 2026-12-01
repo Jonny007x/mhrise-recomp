@@ -308,7 +308,7 @@ LsfgPacer g_lsfg_pacer;
 // basta para 60: el limitador del juego seguía en 30. Con <datos>/60fps se le pone MaxFps 60 en cada present (el juego lo
 // vuelve a poner en 30 al cambiar de escena) y al quitarlo se le devuelve lo suyo.
 constexpr size_t kAppPointer = 0x129f6348;      // via.Application* (dato de main) — JP v16.0.1 (US + 0xA6000)
-constexpr size_t kLimiterLoad = 0x6b04828;      // ldr s1, [x19, #0x434]: el MaxFps que lee el limitador
+constexpr size_t kLimiterLoad = 0x6b047a8;      // ldr s1, [x19, #0x434]: el MaxFps que lee el limitador — JP (US -0x80)
 constexpr uint32_t kLimiterLoadCode = 0xBD443661;
 struct GameClock {  // App+0x41c..0x434
     float dt60, frame_ms, dt, unused[2], base, max_fps;
@@ -349,9 +349,9 @@ GameClock* game_clock() {
 // la dinámica baja desde ahí con los mismos pasos. Sin ninguno, 960x540 como el juego.
 constexpr size_t kRendererPointer = 0x129f6538;  // via.render.Renderer* (dato de main) — JP v16.0.1 (US + 0xA6000)
 constexpr size_t kRateField = 0x1a78;
-constexpr size_t kRateSetter = 0x78a0ea0;  // set_ImageQualityRate: adrp/ldr del Renderer y str s0, [x8, #0x1a78]
-constexpr uint32_t kRateSetterCode[3] = {0x90058588, 0xF9429D08, 0xBD1A7900};
-constexpr size_t kRateLoad = 0x7936e20;  // ldr s1, [x8, #0x1a78] en la actualización de RenderOutput
+constexpr size_t kRateSetter = 0x791ce70;  // set_ImageQualityRate: adrp/ldr del Renderer y str s0, [x8, #0x1a78] — JP (US +0x7bfd0)
+constexpr uint32_t kRateSetterCode[3] = {0xD00586C8, 0xF9429D08, 0xBD1A7900};
+constexpr size_t kRateLoad = 0x79b3000;  // ldr s1, [x8, #0x1a78] en la actualización de RenderOutput — JP (US +0x7c1e0)
 constexpr uint32_t kRateLoadCode = 0xBD5A7901;
 constexpr float kRates[] = {1.0f, 0.93334f, 0.86667f, 0.80001f, 0.73334f};  // un poco por encima: floor no pierde un píxel
 constexpr int kLevels = static_cast<int>(std::size(kRates));

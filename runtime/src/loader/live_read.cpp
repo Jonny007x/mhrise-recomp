@@ -996,7 +996,7 @@ int push_runtime_type(lua_State *L, ReadFrame &f, uint32_t id) {
     return 1;
   }
   // System.Object.GetType indexes the managed System.Type table by TDB ID.
-  auto slot = *reinterpret_cast<uintptr_t *>(f.main.addr(0x12674830));
+  auto slot = *reinterpret_cast<uintptr_t *>(f.main.addr(0x1271b310));  // JP (US 0x12674830 +0xA6AE0, GOT)
   auto table = slot ? *reinterpret_cast<const uintptr_t *const *>(slot) : nullptr;
   if (!table)
     throw std::runtime_error("Runtime type table unavailable");
@@ -1313,7 +1313,7 @@ int descriptor_create_instance(lua_State *L) {
 }
 static uintptr_t camera_address(ReadFrame &f) {
   auto ctx = engine_context(f);
-  auto slot = *reinterpret_cast<const uintptr_t *>(f.main.addr(0x12674898));
+  auto slot = *reinterpret_cast<const uintptr_t *>(f.main.addr(0x1271b378));  // JP (US 0x12674898 +0xA6AE0, GOT)
   auto scene = slot ? *reinterpret_cast<const uintptr_t *>(slot) : 0;
   using Get = uintptr_t (*)(uintptr_t, uintptr_t);
   auto view = scene ? reinterpret_cast<Get>(function(f, 734924))(ctx, scene) : 0;
@@ -1357,7 +1357,7 @@ uintptr_t current_vm_context(const Module &m) {
     return 0;
   int32_t index;
   memcpy(&index, reinterpret_cast<const char *>(layout) + 0x20, sizeof(index));
-  auto vm = *reinterpret_cast<const uintptr_t *>(m.addr(0x12950358));
+  auto vm = *reinterpret_cast<const uintptr_t *>(m.addr(0x129f6358));  // JP (US 0x12950358 +0xA6000)
   if (!vm || index < 0 ||
       uint32_t(index) >= *reinterpret_cast<uint32_t *>(vm + 0x410))
     return 0;

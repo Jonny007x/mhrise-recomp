@@ -45,7 +45,7 @@ constexpr size_t kRendererPointer = 0x129f6538;  // via.render.Renderer*  (JP v1
 constexpr size_t kShadowPointer = 0x129f6580;    // the shadow system (what set_ShadowQuality talks to)
 constexpr size_t kLodPointer = 0x129f6568;       // mesh LOD state (set_MeshQuality, set_ShaderLodGlobalValue)
 
-constexpr size_t kShadowSetter = 0x7564f1c;  // void (shadows*, uint32_t size)
+constexpr size_t kShadowSetter = 0x75d235c;  // void (shadows*, uint32_t size) — JP (US 0x7564f1c +0x6d440)
 constexpr size_t kShadowSize = 348;
 constexpr size_t kLodRate0 = 60, kLodRate1 = 64;  // float, LOD mode 0 and 1
 constexpr size_t kTextureBias = 6728;             // uint32_t, Renderer
@@ -55,26 +55,26 @@ struct Check {
     uint32_t code;
 };
 constexpr Check kChecks[] = {
-    {0x7564f1c, 0xF81E0FF3},  // str x19, [sp, #-32]!     (shadow size setter)
-    {0x7564f28, 0xB9415C08},  // ldr w8, [x0, #348]
-    {0x7564f40, 0xB9015C01},  // str w1, [x0, #348]
-    {0x78a0c68, 0xF942C113},  // ldr x19, [x8, #1408]       (set_ShadowQuality loads the shadow system)
-    {0x7467ac8, 0xBD003C00},  // str s0, [x0, #60]         (LOD rate, mode 0)
-    {0x7467ad0, 0xBD004000},  // str s0, [x0, #64]         (LOD rate, mode 1)
-    {0x78a0d90, 0xF942B508},  // ldr x8, [x8, #1384]        (set_MeshQuality loads the LOD state)
-    {0x78a10dc, 0xF9429D08},  // ldr x8, [x8, #1336]        (set_TextureLoadLevelBias loads the Renderer)
-    {0x78a10ec, 0xB91A4909},  // str w9, [x8, #6728]
+    {0x75d235c, 0xF81E0FF3},  // str x19, [sp, #-32]!     (shadow size setter)
+    {0x75d2368, 0xB9415C08},  // ldr w8, [x0, #348]
+    {0x75d2380, 0xB9015C01},  // str w1, [x0, #348]
+    {0x791cc38, 0xF942C113},  // ldr x19, [x8, #1408]       (set_ShadowQuality loads the shadow system)
+    {0x74c0108, 0xBD003C00},  // str s0, [x0, #60]         (LOD rate, mode 0)
+    {0x74c0110, 0xBD004000},  // str s0, [x0, #64]         (LOD rate, mode 1)
+    {0x791cd60, 0xF942B508},  // ldr x8, [x8, #1384]        (set_MeshQuality loads the LOD state)
+    {0x791d0ac, 0xF9429D08},  // ldr x8, [x8, #1336]        (set_TextureLoadLevelBias loads the Renderer)
+    {0x791d0bc, 0xB91A4909},  // str w9, [x8, #6728]
     {0x5a750, 0x52834B2A},    // mov w10, #0x1a59         (set_SwingEnable)
     {0x5a778, 0x52834ACA},    // mov w10, #0x1a56         (set_SwingOnShadowEnable)
-    {0x7930a18, 0x52834AA8},  // mov w8, #0x1a55          (set_DynamicShadowEnable)
+    {0x79ace28, 0x52834AA8},  // mov w8, #0x1a55          (set_DynamicShadowEnable)
     {0x5a5d0, 0xB91A6928},    // str w8, [x9, #0x1a68]    (set_ReducedTransparentBuffer)
     {0x5a2b8, 0xB91A8D28},    // str w8, [x9, #0x1a8c]    (set_GeometryAOQuality)
     {0x5a6e8, 0xBD1A3100},    // str s0, [x8, #0x1a30]    (set_SmallObjectCullingRatio)
     {0x59f90, 0xBD1A4500},    // str s0, [x8, #0x1a44]    (set_DefaultShadowLodBias)
-    {0x72878, 0xF9468508},    // ldr x8, [x8, #0xd08]     (get_UseGpuOcclusionCulling: its GOT entry)
+    {0x72878, 0xF943F508},    // ldr x8, [x8, #0x7e8]     (get_UseGpuOcclusionCulling: its GOT entry) — JP GOT slot differs
     {0x72880, 0x39407508},    // ldrb w8, [x8, #0x1d]
 };
-constexpr size_t kDynamicShadowSetter = 0x7930a18;  // void (Renderer*, bool)
+constexpr size_t kDynamicShadowSetter = 0x79ace28;  // void (Renderer*, bool) — JP (US 0x7930a18 +0x7c410)
 
 // GPU occlusion culling: UseGpuOcclusionCulling, byte +0x1d of the object behind GOT main+0x12674d08 (the loader fills
 // the entry: entry -> global variable -> object; get_ thunk main+0x72874)

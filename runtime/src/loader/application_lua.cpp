@@ -240,7 +240,7 @@ void install_app_entries(const Module &m, rise::Tdb &db) {
   std::lock_guard lock(mutex);
   if (attached)
     return;
-  auto app_slot = *reinterpret_cast<const uintptr_t *>(m.addr(0x12674850));
+  auto app_slot = *reinterpret_cast<const uintptr_t *>(m.addr(0x1271b350));  // JP (US 0x12674850 +0xA6AE0, GOT)
   auto app = app_slot ? *reinterpret_cast<const uintptr_t *>(app_slot) : 0;
   if (!app)
     throw std::runtime_error("via.Application not initialized");

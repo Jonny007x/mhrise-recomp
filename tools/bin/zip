@@ -1,0 +1,31 @@
+#!/usr/bin/env python
+"""Minimal `zip -q -r <out> <items...>` shim for build_apk.sh (Git Bash has no zip)."""
+import sys, os, zipfile
+
+args = sys.argv[1:]
+out = None; items = []; recursive = False
+i = 0
+while i < len(args):
+    a = args[i]
+    if a in ("-q",): pass
+    elif a in ("-r",): recursive = True
+    elif out is None: out = a
+    else: items.append(a)
+    i += 1
+
+if out is None or not items:
+    sys.exit("usage: zip -q -r out.zip items...")
+
+mode = "a" if os.path.exists(out) else "w"
+with zipfile.ZipFile(out, mode, zipfile.ZIP_DEFLATED) as z:
+    existing = set(z.namelist()) if mode == "a" else set()
+    for it in items:
+        if os.path.isfile(it):
+            if it not in existing: z.write(it, it)
+        elif os.path.isdir(it):
+            for root, dirs, files in os.walk(it):
+                for f in sorted(files):
+                    p = os.path.join(root, f)
+                    if p not in existing: z.write(p, p)
+        else:
+            sys.exit(f"zip: {it} not found")
