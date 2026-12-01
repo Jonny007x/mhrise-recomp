@@ -37,6 +37,7 @@ final class DumpScanner {
 
     static final class Result {
         String exefs, romfs;
+        String detectedBuildId;  // JP fork: real build ID read from the user's ExeFS main (NSO header 0x40-0x53)
         final TreeMap<Integer, String> dlc = new TreeMap<>();  // índice del DLC -> su RomFS
         Problem exefsProblem, romfsProblem;  // por qué no vale lo que se encontró (null: no había nada)
         int unknownDlc;  // RomFS de DLC sin su id de título en el nombre de ninguna carpeta
@@ -109,10 +110,13 @@ final class DumpScanner {
             if (result.exefsProblem == null)
                 result.exefsProblem = new Problem("The ExeFS in \"" + dir.getName() + "\" belongs to a different game.",
                         "“" + dir.getName() + "”中的 ExeFS 来自其他游戏。");
-        } else if (!build.toString().equals(Game.BUILD_ID)) {
+        } else if (!Game.BUILD_ID.isEmpty() && !build.toString().equals(Game.BUILD_ID)) {
             result.exefsProblem = new Problem("Install update " + Game.VERSION + " and extract the ExeFS again.",
                     "ExeFS 版本不匹配。请应用 " + Game.VERSION + " 更新后重新提取。");
         } else {
+            // JP fork: when BUILD_ID is empty we trust the title ID + NSO magic + update marker.
+            // Remember the real build ID of this ExeFS for diagnostics; never hardcode a guessed value.
+            result.detectedBuildId = build.toString();
             result.exefs = dir.getPath();
             result.exefsProblem = null;
         }
@@ -154,6 +158,7 @@ final class DumpScanner {
             w.write("# Written by the app's start screen: where each part of the game files is.\n");
             w.write("exefs=" + r.exefs + "\n");
             w.write("romfs=" + r.romfs + "\n");
+            if (r.detectedBuildId != null) w.write("buildid=" + r.detectedBuildId + "\n");
             for (Map.Entry<Integer, String> e : r.dlc.entrySet()) w.write("aoc " + e.getKey() + "=" + e.getValue() + "\n");
         }
         if (!tmp.renameTo(new File(data, "rutas.txt"))) throw new IOException("cannot write rutas.txt in " + data);

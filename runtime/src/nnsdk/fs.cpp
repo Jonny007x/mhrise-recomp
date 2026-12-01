@@ -85,8 +85,8 @@ constexpr Result kPathNotFound{0x202}, kPathAlreadyExists{0x402}, kDirectoryNotE
 constexpr int kOpenWrite = 2, kOpenAppend = 4;
 constexpr int kDirOpenDirs = 1, kDirOpenFiles = 2;
 constexpr int kWriteFlush = 1;
-// MH Rise (0100B04011742000) y el tamaño de su partida según su control.nacp: 400 MB + 8 MB de journal.
-constexpr uint64_t kProgramId = 0x0100B04011742000;
+// MH Rise JP (0100559011740000); WW build used 0100B04011742000. Save size is the same per control.nacp.
+constexpr uint64_t kProgramId = 0x0100559011740000;
 constexpr int64_t kSaveSize = 0x19000000, kSaveJournalSize = 0x800000;
 
 struct Mount {

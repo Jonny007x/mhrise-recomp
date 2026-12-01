@@ -575,14 +575,11 @@ void mod_lua::log_message(int priority, const char *message) {
 }
 
 size_t prepare_player_probe(const Module &main, const fs::path &directory) {
-  constexpr uint8_t build_id[32] = {0x55, 0xd5, 0x0c, 0xa1, 0x80, 0x5e, 0x9c,
-                                    0x5b, 0xba, 0x50, 0x8d, 0x60, 0x1a, 0xdd,
-                                    0x85, 0x2f, 0x25, 0x5a, 0x32, 0xba};
+  // JP fork: the hardcoded WW 16.0.1 build ID is removed. The instruction checks below are the real
+  // version gate: if the JP main differs at any of these sites, the probe is skipped instead of guessing.
   try {
     if (!resident_vm)
       return 0;
-    if (memcmp(main.build_id, build_id, sizeof(build_id)) != 0)
-      throw std::runtime_error("Unsupported main build ID for player probe");
     const Bytes text(main.base + main.seg_off[0], main.seg_size[0]);
     if (main.seg_off[0] != 0 || read<uint32_t>(text, 0x6b61f2c) != 0xa9ba6ffc ||
         read<uint32_t>(text, 0x6b621cc) != 0xf8687928 ||
