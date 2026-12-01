@@ -8058,10 +8058,12 @@ void Executor::move_hud_element(const cmd::Draw& d) {
         hud_other_prints_[vs->print]++;
     if (!vs || vs->print != hud::kUiVertexPrint || st_.rt.depth || st_.rt.count < 1 || !st_.rt.colors[0]) return;
     // The game's own interface target: 1280x720 handheld, 1920x1080 docked (TV mode), and wider at another aspect
-    // ratio. Its UI shader also draws into smaller ones (icons and the minimap put together off the screen): not those.
+    // ratio: 1600x720 handheld, and docked 1920 wide with fewer lines (1920x864 at 20:9), as the game's window is never
+    // wider than 1920. Its UI shader also draws into smaller ones (icons and the minimap put together off the screen):
+    // not those.
     const uint32_t ui_w = static_cast<uint32_t>(st_.rt.colors[0]->desc.width);
     const uint32_t ui_h = static_cast<uint32_t>(st_.rt.colors[0]->desc.height);
-    if ((ui_h != 720 && ui_h != 1080) || ui_w * 9 < ui_h * 16) {
+    if (ui_w < 1280 || ui_h < 720 || ui_w * 9 < ui_h * 16) {
         if (hud_editing_ && !hud_target_logged_) {
             hud_target_logged_ = true;
             NVN_LOG("HUD editor: the interface draws into %ux%u, which isn't the screen's: those aren't moved\n", ui_w, ui_h);
@@ -8140,8 +8142,9 @@ void Executor::end_hud_frame() {
     // How much the game's frame is stretched to the picture (none when the game renders at the picture's shape itself)
     const float shape = g_picture_aspect.load(std::memory_order_relaxed) / g_output_aspect.load(std::memory_order_relaxed);
     // Only a 16:9 interface stretched over a wider picture is narrowed back; when the game fits it to the window patch's
-    // shape itself, what it draws is left as it is
-    hud_squeeze_ = !hud_ui_wide_ && std::fabs(shape - 1.0f) > 0.01f ? shape : 1.0f;
+    // shape itself, what it draws is left as it is. <data>/hud_stretch (live, Display → Wide picture → Stretched, HUD
+    // stretched): stretched with the picture, as it was
+    hud_squeeze_ = !hud_ui_wide_ && std::fabs(shape - 1.0f) > 0.01f && !NVN_FLAG("hud_stretch") ? shape : 1.0f;
     hud_run_ = hud::Box();
     hud_run_piece_ = -1;
     hud_run_sided_ = false;
