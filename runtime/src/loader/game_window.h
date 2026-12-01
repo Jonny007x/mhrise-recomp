@@ -10,4 +10,7 @@ namespace game_window {
 // game's start; changed while it runs, the next start.
 void configure(Module& main, int width, int height);
 
+// The shape configure built the game's window at, 0 if it stayed 16:9 (its detailed map then needs map_fix.cpp)
+double shape();
+
 }  // namespace game_window

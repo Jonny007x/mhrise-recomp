@@ -12,6 +12,7 @@
 #include "loader/mod_ui.h"
 #include "loader/nso.h"
 #include "loader/quest_loader.h"
+#include "loader/map_fix.h"
 #include "loader/tdb71.h"
 #include "loader/tls.h"
 #include <algorithm>
@@ -569,8 +570,10 @@ bool initialize_resident(const Module &main, const fs::path &directory,
     open_live_read(L, *resident_frame);
   mod_lua::select_event_state(L, &resident_gc);
   mod_lua::watch_missing_calls(L);
-  if (run && resident_frame)
+  if (run && resident_frame) {
     add_quests(L, directory.parent_path());
+    mod_lua::fix_wide_map(L);
+  }
   return !run || load_scripts(L, directory);
 }
 

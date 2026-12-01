@@ -18,6 +18,8 @@
 namespace game_window {
 namespace {
 
+double g_shape = 0;  // (0: the game's own 16:9 window)
+
 struct Site {
     uint32_t offset;
     unsigned reg;
@@ -70,8 +72,11 @@ void configure(Module& main, int width, int height) {
         const auto& size = s.docked ? docked : handheld;
         *reinterpret_cast<uint32_t*>(main.addr(s.offset)) = movz(s.reg, unsigned(s.width ? size.first : size.second));
     }
+    g_shape = shape;
     printf("[display] the game's window at %.3f: %dx%d handheld, %dx%d docked\n", shape, handheld.first, handheld.second,
            docked.first, docked.second);
 }
+
+double shape() { return g_shape; }
 
 }  // namespace game_window

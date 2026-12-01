@@ -41,9 +41,13 @@ final class PcLooseMod {
             String rel = m.group(2).toLowerCase(Locale.ROOT);
             if (rel.endsWith(".txt") || rel.endsWith(".md") || rel.endsWith("/.ds_store") || rel.equals(".ds_store"))
                 continue;
-            // Author-provided alternates keep their non-game names and cannot shadow the active file.
-            String active = rel.replaceFirst("(\\.(?:user\\.2|mdf2\\.23|chain\\.48))(?:-[^/]+|\\.bak)$", "$1")
+            // Author-provided alternates keep their non-game names and cannot shadow the active file: a suffix after the
+            // version (x.user.2-old, x.tex.28.bak), a name between the extension and the version (x.efx - blue.2818730),
+            // one before the extension (x - iron blue.efx.2818730), or a bak- prefix. The game's own file must be there too.
+            String active = rel.replaceFirst("(\\.[a-z0-9]+\\.[0-9]+(?:\\.x64)?)(?:-[^/]+|\\.bak)$", "$1")
                                     .replaceFirst("(\\.(?:mdf2|chain)) ?- ?[^/]+(\\.(?:23|48))$", "$1$2")
+                                    .replaceFirst("(\\.[a-z0-9]+) +- ?[^/.]+(\\.[0-9]+)$", "$1$2")
+                                    .replaceFirst(" +- +[^/.]+(\\.[a-z0-9]+\\.[0-9]+)$", "$1")
                                     .replaceFirst("(^|/)bak-([^/]+)$", "$1$2");
             if (!active.equals(rel)) {
                 alternates.put(rel, active);
