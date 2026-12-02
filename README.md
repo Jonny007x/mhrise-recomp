@@ -10,6 +10,9 @@ console it talks to (files, threads, input, audio, and the NVN graphics API on t
 > belong to their owners. This repository has **no game code and no game assets**: you need a copy of the game you
 > bought, with its files extracted on your own console.
 
+> **Japanese version (16.0.1) users:** see the [JP 16.0.1 guide](docs/JP-1601-guide.md) (中文) — required files, how to
+> extract them from NSP/NSZ dumps, and the Sunbreak DLC specifics (title ID, index, `re_dlc_000.pak`).
+
 This started as [IamWilmar's port](https://github.com/IamWilmar/mhrise-recomp) for the Retroid Pocket 5 and Flip 2
 (Snapdragon 865). This fork takes it to phones in general: other Adrenos, Mali, Xclipse and PowerVR, stock drivers
 and custom ones, high end and low end.
