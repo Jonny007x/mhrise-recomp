@@ -33,6 +33,7 @@
 #include "nnsdk/host.h"
 #include "nnsdk/rutas.h"
 #include "nnsdk/ini.h"
+#include "nsp_import.h"
 
 namespace {
 
@@ -796,6 +797,46 @@ extern "C" JNIEXPORT void JNICALL Java_io_github_iamwilmar_mhriseport_GameActivi
     const float sx = view_w > 0 ? static_cast<float>(w) / static_cast<float>(view_w) : 1.0f;
     const float sy = view_h > 0 ? static_cast<float>(h) / static_cast<float>(view_h) : 1.0f;
     touch_point(action, x * sx, y * sy, time_ns, w);
+}
+
+// Importador NSP→deployment (tools/import_nsp.py port). La pantalla de inicio (SetupActivity) carga libnier y lo
+// llama antes de abrir el juego: convierte NSP/NCA/tik en exefs/, romfs/ y aoc/<tid>/ bajo la carpeta elegida.
+// El progreso va a <out>/import_log.txt (Java lo muestra) y a logcat.
+extern "C" JNIEXPORT jboolean JNICALL Java_io_github_iamwilmar_mhriseport_GameActivity_nativeImportNsp(
+    JNIEnv* env, jclass, jstring j_keys, jstring j_out, jobjectArray j_inputs, jboolean j_test) {
+    auto to_std = [&](jstring s) -> std::string {
+        if (!s) return {};
+        const char* p = env->GetStringUTFChars(s, nullptr);
+        std::string r(p);
+        env->ReleaseStringUTFChars(s, p);
+        return r;
+    };
+    const std::string keys = to_std(j_keys), out = to_std(j_out);
+    std::vector<std::string> inputs;
+    const jsize n = env->GetArrayLength(j_inputs);
+    for (jsize i = 0; i < n; i++) {
+        jstring s = (jstring)env->GetObjectArrayElement(j_inputs, i);
+        inputs.push_back(to_std(s));
+        env->DeleteLocalRef(s);
+    }
+    FILE* lf = fopen((out + "/import_log.txt").c_str(), "w");
+    auto log = [&](const std::string& m) {
+        __android_log_print(ANDROID_LOG_INFO, "NSPImport", "%s", m.c_str());
+        if (lf) {
+            fprintf(lf, "%s\n", m.c_str());
+            fflush(lf);
+        }
+    };
+    std::string err;
+    const bool ok = nsp::import_nsp(keys, out, inputs, j_test == JNI_TRUE, log, err);
+    const std::string result_line = ok ? "RESULT: OK" : "RESULT: FAIL " + err;
+    if (lf) {
+        fprintf(lf, "%s\n", result_line.c_str());
+        fclose(lf);
+    }
+    __android_log_print(ok ? ANDROID_LOG_INFO : ANDROID_LOG_ERROR, "NSPImport", "import %s: %s",
+                        ok ? "OK" : "FAILED", err.c_str());
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 // Los ajustes del mando físico. combos: pares (botones del mando que lo disparan, botones que pulsa)
