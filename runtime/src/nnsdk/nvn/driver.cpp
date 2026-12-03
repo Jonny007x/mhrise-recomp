@@ -101,6 +101,13 @@ bool load(bool system) {
         NVN_LOG("no vkGetInstanceProcAddr (%s)\n", g_custom ? "custom driver" : "system libvulkan.so");
         return false;
     }
+    if (g_custom) {
+        Dl_info info{};
+        if (dladdr(reinterpret_cast<void*>(gipa), &info) && info.dli_fname)
+            NVN_LOG("diagnostico: vkGetInstanceProcAddr viene de %s\n", info.dli_fname);
+        else
+            NVN_LOG("diagnostico: dladdr no pudo resolver el origen de vkGetInstanceProcAddr\n");
+    }
     volkInitializeCustom(gipa);
     return true;
 }
