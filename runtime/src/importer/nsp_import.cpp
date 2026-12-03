@@ -17,6 +17,7 @@
 #include "nsp_import.h"
 
 #include "aes.h"
+#include "dlc_markers.h"
 
 #if !defined(_FILE_OFFSET_BITS)
 #define _FILE_OFFSET_BITS 64
@@ -27,6 +28,7 @@
 #include <cstring>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <memory>
 
 #if defined(_WIN32)
@@ -784,6 +786,7 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
     bool has_base = false;
     Nca patch_prog;  // patch program NCA
     bool has_patch = false;
+    uint64_t base_tid = 0;  // application CNMT tid (DLC index = dlc_tid - base_tid - 0x1000)
     const Section* base_romfs = nullptr;
     const Section* patch_romfs = nullptr;
     const Section* patch_exefs = nullptr;
@@ -866,6 +869,7 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
             log(msg);
             if (ct == NCA_PROGRAM) {
                 if (cm.meta_type == META_APPLICATION) {
+                    base_tid = cm.tid;
                     base_prog = std::move(*nca);
                     has_base = true;
                     for (auto& s : base_prog.sections)
@@ -932,6 +936,44 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
                 break;
             }
             if (!done) log("  aoc " + std::string(tids) + ": FAILED " + err);
+        }
+    }
+
+    // ---- 4) DLC 存在性标记（Sunbreak 解锁）
+    // 只给本体+更新 NSP 时没有任何 DLC 来源，游戏 CountAddOnContent=0 判曙光未购买。
+    // 这 264 个 89 字节 KPKA pak 是 RE Engine 的"已安装"存在性标记（不含内容数据，
+    // 曙光 10.7GB 真数据在更新包 re_chunk_000.pak.patch_001.pak 里），这里按
+    // dlc_markers.h 的真身表逐字节复刻写入 aoc/<index>/re_dlc_000.pak；
+    // DumpScanner 重扫后写进 rutas.txt 的 aoc 行，fs.cpp 挂载为 aoc:。
+    {
+        std::set<uint64_t> provided;
+        if (base_tid)
+            for (const auto& d : dlcs) provided.insert(d.tid - base_tid - 0x1000);
+        char msg[96];
+        snprintf(msg, sizeof msg, "[4/4] DLC markers x%d -> %s/aoc", DLC_MARKER_COUNT, out_dir.c_str());
+        log(msg);
+        if (!test_mode) {
+            int written = 0;
+            for (const auto& m : DLC_MARKERS) {
+                if (provided.count(m.index)) continue;  // 真 DLC NSP 已给过的 index 不重复放
+                std::string ddir = out_dir + "/aoc/" + std::to_string(m.index);
+                mkdirs(ddir);
+                uint8_t pak[89];
+                memcpy(pak, DLC_PAK_TEMPLATE, 89);
+                memcpy(pak + 12, &m.pad, 4);
+                memcpy(pak + 16, &m.hash, 8);
+                memcpy(pak + 56, &m.tail, 8);
+                FILE* g = fopen((ddir + "/re_dlc_000.pak").c_str(), "wb");
+                if (!g) { err = "cannot write aoc/" + std::to_string(m.index) + "/re_dlc_000.pak"; return false; }
+                fwrite(pak, 1, 89, g);
+                fclose(g);
+                written++;
+            }
+            snprintf(msg, sizeof msg, "  markers written: %d (of %d; real DLC NSPs covered %zu)",
+                     written, DLC_MARKER_COUNT, provided.size());
+            log(msg);
+        } else {
+            log("  test mode: nothing written");
         }
     }
 
