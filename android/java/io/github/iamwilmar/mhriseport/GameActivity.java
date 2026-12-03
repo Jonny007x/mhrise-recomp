@@ -35,6 +35,9 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
     static native void nativePad(float deadzone, float trigger, int rightAxes, long[] combos, long[] mapping);
     static native void nativeTextAnswer(int serial, String text);
     static native void nativeTurbo(boolean on);
+    // NSP importer (SetupActivity loads libnier itself and calls this before the game opens).
+    // Progress goes to <outDir>/import_log.txt; returns true on success.
+    static native boolean nativeImportNsp(String keysPath, String outDir, String[] inputs, boolean testMode);
     // Load after the NativeActivity has configured the game paths and driver environment.
     private static final class RuntimeLifecycle {
         static { System.loadLibrary("nnsdk"); }

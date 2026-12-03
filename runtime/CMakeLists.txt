@@ -198,9 +198,16 @@ endif()
 add_executable(nier_loader src/loader/main.cpp)
 target_link_libraries(nier_loader PRIVATE loader_core dl)
 
+# Importador NSP→deployment (tools/import_nsp.py port): también ejecutable de consola
+# para probarlo en el dispositivo con adb (nsp_import_test).
+add_library(nsp_import STATIC src/importer/aes.cpp src/importer/nsp_import.cpp)
+target_include_directories(nsp_import PUBLIC src/importer)
+add_executable(nsp_import_test src/importer/nsp_main.cpp)
+target_link_libraries(nsp_import_test PRIVATE nsp_import)
+
 # libnier.so: la APK (NativeActivity), con ventana.
 set(GLUE ${ANDROID_NDK}/sources/android/native_app_glue)
 add_library(nier SHARED src/loader/android_main.cpp ${GLUE}/android_native_app_glue.c)
-target_include_directories(nier PRIVATE ${GLUE})
-target_link_libraries(nier PRIVATE loader_core adrenotools android log dl)
+target_include_directories(nier PRIVATE ${GLUE} src/importer)
+target_link_libraries(nier PRIVATE loader_core nsp_import adrenotools android log dl)
 target_link_options(nier PRIVATE -u ANativeActivity_onCreate)
