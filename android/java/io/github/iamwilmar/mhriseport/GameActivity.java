@@ -151,6 +151,7 @@ public final class GameActivity extends NativeActivity implements TouchPad.Host 
 
     @Override
     protected void onCreate(Bundle state) {
+        CrashLog.install(this);
         noteLastExit();  // (before the game starts and opens its log)
         super.onCreate(state);
         // Expand into the cutout (Settings → Display): the game's window over the strip beside the camera too

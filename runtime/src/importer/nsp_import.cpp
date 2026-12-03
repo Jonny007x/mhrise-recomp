@@ -606,19 +606,15 @@ bool extract_exefs(const Nca& nca, const Section& s, const std::string& outdir, 
             fclose(g);
         }
     }
-    // main NSO decompress + build ID report (verified in test mode too, nothing written)
+    // main NSO decompress + build ID report (verification only: decompress_nso's output is a
+    // verification view - old header, concatenated segments - NOT loadable; the loader needs the
+    // original compressed NSO, which stays in place from the loop above)
     for (const auto& e : entries) {
         if (e.name != "main") continue;
         std::vector<uint8_t> blob(raw.begin() + e.off, raw.begin() + e.off + e.size);
         std::vector<uint8_t> dec;
         std::string bid;
         if (!decompress_nso(blob, dec, bid, err)) return false;
-        if (!test_mode) {
-            FILE* g = fopen((outdir + "/main").c_str(), "wb");
-            if (!g) { err = "cannot write main"; return false; }
-            fwrite(dec.data(), 1, dec.size(), g);
-            fclose(g);
-        }
         bool match = bid == kJp1601BuildId;
         char msg[160];
         snprintf(msg, sizeof msg, "main NSO: %llu -> %zu bytes, build_id=%s %s", (unsigned long long)e.size,

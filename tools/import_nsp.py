@@ -362,14 +362,13 @@ def extract_exefs(nca, sec, outdir):
             g.write(blob)
         if name.startswith('main.') is False or name == 'main':
             pass
-    # main NSO 解压 + build ID 校验（App 校验锚点 55d50ca1...）
+    # main NSO 解压 + build ID 校验（仅验证，不覆盖 main：decompress_nso 的输出是"旧头+解压段拼接"
+    # 的验证视图，不可被 loader 加载；loader 需要上面写盘的原始压缩 NSO）
     main = [f for f in files if f[0] == 'main']
     if main:
         name, off, size = main[0]
         blob = raw[off:off + size]
         dec, bid = decompress_nso(blob)
-        with open(os.path.join(outdir, 'main'), 'wb') as g:
-            g.write(dec)
         ok = '★PASS' if bid == NSO_BUILD_ID else 'MISMATCH(期望 %s)' % NSO_BUILD_ID
         print('  main NSO: 压缩=%d 解压=%d build_id=%s %s' % (size, len(dec), bid, ok))
 
