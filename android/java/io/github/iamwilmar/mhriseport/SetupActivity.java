@@ -473,7 +473,7 @@ public final class SetupActivity extends Activity {
                         n++;
                     } else {
                         String low = name.toLowerCase(java.util.Locale.ROOT);
-                        if (multi && !low.endsWith(".nsp") && !low.endsWith(".nca") && !low.endsWith(".tik")) continue;
+                        if (multi ? !low.endsWith(".nsp") : !low.endsWith(".keys")) continue;
                         boolean marked = multi && picking.contains(kid);
                         item(where, (marked ? "✓   " : "📄   ") + name, v -> {
                             if (multi) {
