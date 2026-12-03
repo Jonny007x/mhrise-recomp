@@ -26,7 +26,9 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
 import java.io.FileWriter;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -58,9 +60,20 @@ public final class SetupActivity extends Activity {
     private File browsing;      // the browser's folder; null: the list of storages
     private boolean forData;    // what the browser is choosing
     private boolean inBrowser;
+    private boolean browsingFiles, multiPick;  // the file browser (NSP import) and whether it marks several files
     private boolean shown, waitingAccess;
     private boolean chinese;
     private DumpScanner.Result found;  // the game files of the game folder, once scanned
+
+    // NSP import (below): the chosen files, the running job and the views where its progress shows
+    private File keysFile;                       // the keys file (prod.keys / hb.keys)
+    private final List<File> nspFiles = new ArrayList<>();
+    private List<File> picking;                  // the marks being made in the file browser (NSP mode)
+    private Thread importing;                    // the import job, while it lasts
+    private File importOut;                      // where it is writing (the game folder)
+    private boolean importTest;                  // test run: verify, write nothing
+    private TextView importStatus, importLog;
+    private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private LinearLayout body, buttons;
     private TextView status;
@@ -80,6 +93,7 @@ public final class SetupActivity extends Activity {
             shown = false;
             return;
         }
+        if (shown && importing != null) { showImportBusy(); return; }  // the job outlives the screen; follow it again
         if (shown) return;  // coming back from the background doesn't change the screen
         shown = true;
         File data = saved(DATA_FILE);
@@ -124,7 +138,9 @@ public final class SetupActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")  // still delivered with targetSdk 33; a controller sends BACK with B
     public void onBackPressed() {
-        if (inBrowser && browsing != null) showBrowser(parentOf(browsing), forData);
+        if (importing != null) return;  // let the import finish
+        if (inBrowser && browsingFiles) showFileBrowser(parentOf(browsing), multiPick);
+        else if (inBrowser && browsing != null) showBrowser(parentOf(browsing), forData);
         else if (inBrowser && found != null && found.ready()) showResult();
         else super.onBackPressed();
     }
@@ -263,14 +279,11 @@ public final class SetupActivity extends Activity {
             DumpScanner.Result r = DumpScanner.scan(dir);
             String error = null;
             File data = saved(DATA_FILE);
-            if (r.ready()) {
-                try {
-                    write(GAME_FILE, dir);
-                    // (an install from before kept everything in the game folder: that stays its data folder)
-                    if (data != null && data.isDirectory()) DumpScanner.writePaths(data, r);
-                } catch (IOException e) {
-                    error = e.toString();
-                }
+            try {
+                write(GAME_FILE, dir);  // remember the chosen folder even before its files are complete: the NSP importer needs a target
+                if (r.ready() && data != null && data.isDirectory()) DumpScanner.writePaths(data, r);
+            } catch (IOException e) {
+                error = e.toString();
             }
             String failure = error;
             runOnUiThread(() -> {
@@ -386,6 +399,204 @@ public final class SetupActivity extends Activity {
         }
     }
 
+    // ---- importing from NSP ---------------------------------------------------------------------------------------------
+
+    // The import screen: choose the keys file and the NSPs (game, update, DLC) and let libnier.so decrypt them into
+    // the game folder (GameActivity.nativeImportNsp). While it runs, the progress the importer writes to
+    // <game folder>/import_log.txt shows here; when it's done the folder is scanned again, like any other install.
+    private void showImport() {
+        showImport(null, GOOD);
+    }
+
+    private void showImport(String message, int color) {
+        inBrowser = false;
+        browsingFiles = false;
+        File game = gameFolder();
+        page(tr("IMPORT FROM NSP", "从 NSP 导入"),
+                tr("Choose your keys file and the game's NSP files (game, update, DLC). The importer decrypts them into the game folder.",
+                   "选择密钥文件和游戏的 NSP 文件（本体、更新、DLC），导入器会将其解密到游戏文件夹。"),
+                this::showImport);
+        LinearLayout cols = columns();
+        LinearLayout left = panel(cols, tr("CHOSEN FILES", "所选文件"));
+        left.addView(line(keysFile != null ? "✓  " + keysFile.getPath()
+                : "·  " + tr("No keys file yet", "尚未选择密钥文件"), keysFile != null ? GOOD : DIM));
+        if (nspFiles.isEmpty()) left.addView(line("·  " + tr("No NSP files yet", "尚未选择 NSP 文件"), DIM));
+        for (File nsp : nspFiles) left.addView(line("✓  " + nsp.getName(), GOOD));
+        LinearLayout right = column(cols, tr("WHAT TO BRING", "需要准备"));
+        right.addView(notes(tr(
+                "A keys file (prod.keys or hb.keys) and the NSP of the game, of update " + Game.VERSION + " and of any DLC you own. NSZ files must be unpacked to NSP first. The game and update NSPs are enough for Sunbreak; each DLC NSP is optional.",
+                "需要密钥文件（prod.keys 或 hb.keys）以及本体、更新 " + Game.VERSION + " 与您拥有的 DLC 的 NSP。NSZ 文件请先解包为 NSP。本体与更新即可游玩曙光；DLC NSP 可选。")));
+        if (message != null) say(message, color);
+        Button first = action(tr("Choose keys file", "选择密钥文件"), keysFile == null, v -> showFileBrowser(null, false));
+        action(tr("Choose NSP files", "选择 NSP 文件"), false, v -> showFileBrowser(null, true));
+        action(tr("Test run (no files written)", "试运行（不写入文件）"), false, v -> startImport(true));
+        action(tr("Start import", "开始导入"), keysFile != null && !nspFiles.isEmpty(), v -> startImport(false));
+        action(tr("Back", "返回"), false, v -> showResult());
+        first.requestFocus();
+    }
+
+    // Like the folder browser, but with files. In multi mode every NSP tapped is marked and “Done” keeps the marks;
+    // otherwise a single tap picks the file (the keys) and returns.
+    private void showFileBrowser(File dir, boolean multi) {
+        inBrowser = true;
+        browsingFiles = true;
+        browsing = dir;
+        multiPick = multi;
+        if (multi && picking == null) picking = new ArrayList<>(nspFiles);
+        page(multi ? tr("CHOOSE NSP FILES", "选择 NSP 文件") : tr("CHOOSE THE KEYS FILE", "选择密钥文件"),
+                multi ? tr("Tap every NSP you want to import, then “Done”.",
+                           "点选所有要导入的 NSP 文件，然后选择“完成”。")
+                      : tr("Open the folder with your keys file and tap it.",
+                           "打开密钥文件所在的文件夹并点选该文件。"),
+                () -> showFileBrowser(dir, multi));
+        LinearLayout where = panel(body, null);
+        TextView path = text(dir == null ? tr("Storage", "存储设备") : dir.getPath(), 14, GOLD, true);
+        path.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        where.addView(path);
+        if (dir == null) {
+            for (StorageVolume volume : getSystemService(StorageManager.class).getStorageVolumes()) {
+                File d = volume.getDirectory();
+                if (d != null) item(where, "💾   " + volume.getDescription(this), v -> showFileBrowser(d, multi));
+            }
+        } else {
+            item(where, tr("⬆   Up", "⬆   上一级"), v -> showFileBrowser(parentOf(dir), multi));
+            File[] kids = dir.listFiles();
+            int n = 0;
+            if (kids != null) {
+                Arrays.sort(kids, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                for (File kid : kids) {
+                    String name = kid.getName();
+                    if (name.startsWith(".")) continue;
+                    if (kid.isDirectory()) {
+                        item(where, "📁   " + name, v -> showFileBrowser(kid, multi));
+                        n++;
+                    } else {
+                        String low = name.toLowerCase(java.util.Locale.ROOT);
+                        if (multi && !low.endsWith(".nsp") && !low.endsWith(".nca") && !low.endsWith(".tik")) continue;
+                        boolean marked = multi && picking.contains(kid);
+                        item(where, (marked ? "✓   " : "📄   ") + name, v -> {
+                            if (multi) {
+                                if (picking.contains(kid)) picking.remove(kid); else picking.add(kid);
+                                showFileBrowser(dir, multi);  // redraw the marks
+                            } else {
+                                keysFile = kid;
+                                picking = null;
+                                showImport();
+                            }
+                        });
+                        n++;
+                    }
+                }
+            }
+            if (n == 0) where.addView(notes(tr("Nothing to choose here", "这里没有可选的内容")));
+        }
+        Button first = null;
+        if (multi) {
+            first = action(tr("Done", "完成"), true, v -> {
+                nspFiles.clear();
+                nspFiles.addAll(picking);
+                picking = null;
+                showImport();
+            });
+            action(tr("Cancel", "取消"), false, v -> {
+                picking = null;
+                showImport();
+            });
+        } else {
+            action(tr("Cancel", "取消"), false, v -> showImport());
+        }
+        if (where.getChildCount() > 1) where.getChildAt(1).requestFocus();
+        else if (first != null) first.requestFocus();
+    }
+
+    private void startImport(boolean test) {
+        File game = gameFolder();
+        if (game == null || !game.isDirectory()) { showImport(tr("Choose the game folder first.", "请先选择游戏文件夹。"), ALERT); return; }
+        if (keysFile == null || !keysFile.isFile()) { showImport(tr("Choose the keys file first.", "请先选择密钥文件。"), ALERT); return; }
+        if (nspFiles.isEmpty()) { showImport(tr("Choose at least one NSP file.", "请至少选择一个 NSP 文件。"), ALERT); return; }
+        boolean occupied = new File(game, "exefs").exists() || new File(game, "romfs").exists();
+        if (occupied && !test) {
+            new AlertDialog.Builder(this)
+                    .setTitle(tr("Overwrite?", "覆盖？"))
+                    .setMessage(tr("The game folder already has exefs/ or romfs/. Importing replaces them. Continue?",
+                            "游戏文件夹中已有 exefs/ 或 romfs/，导入会覆盖它们。是否继续？"))
+                    .setPositiveButton(tr("Import", "导入"), (d, w) -> reallyStart(false))
+                    .setNegativeButton(android.R.string.cancel, (d, w) -> showImport())
+                    .show();
+            return;
+        }
+        reallyStart(test);
+    }
+
+    private void reallyStart(boolean test) {
+        final File game = gameFolder();
+        final String[] inputs = new String[nspFiles.size()];
+        for (int k = 0; k < inputs.length; k++) inputs[k] = nspFiles.get(k).getPath();
+        importOut = game;
+        importTest = test;
+        new File(game, "import_log.txt").delete();
+        showImportBusy();
+        importing = new Thread(() -> {
+            final boolean ok = GameActivity.nativeImportNsp(keysFile.getPath(), game.getPath(), inputs, test);
+            runOnUiThread(() -> {
+                importing = null;
+                if (ok) {
+                    if (test) showImport(tr("✓  Everything checks out. Ready to import.", "✓  校验通过，可以正式导入。"), GOOD);
+                    else scan(game);
+                } else {
+                    List<String> log = readLog(new File(game, "import_log.txt"));
+                    String err = log.isEmpty() ? "" : log.get(log.size() - 1);
+                    if (err.startsWith("RESULT: FAIL ")) err = err.substring("RESULT: FAIL ".length());
+                    showImport(tr("✗  Import failed: ", "✗  导入失败：")
+                            + (err.isEmpty() ? tr("see logcat (tag NSPImport)", "详见 logcat（标签 NSPImport）") : err), ALERT);
+                }
+            });
+        }, "NspImport");
+        importing.start();
+        tick();
+    }
+
+    private void showImportBusy() {
+        inBrowser = false;
+        browsingFiles = false;
+        page(tr("IMPORTING…", "正在导入…"),
+                (importTest ? tr("Verifying the files (test run) in ", "试运行校验文件：") : tr("Decrypting into ", "正在解密到："))
+                        + (importOut != null ? importOut.getPath() : ""), null);
+        LinearLayout p = panel(body, null);
+        importStatus = text("", 14, CREAM, true);
+        importStatus.setTypeface(Typeface.MONOSPACE);
+        p.addView(importStatus);
+        importLog = text("", 12, DIM, false);
+        importLog.setTypeface(Typeface.MONOSPACE);
+        p.addView(importLog);
+        tick();
+    }
+
+    // The importer logs each step to <out>/import_log.txt; show the current step and the tail while the job runs.
+    private void tick() {
+        if (importing == null || importStatus == null) return;
+        List<String> log = readLog(new File(importOut, "import_log.txt"));
+        if (!log.isEmpty()) {
+            importStatus.setText(log.get(log.size() - 1));
+            StringBuilder b = new StringBuilder();
+            for (String l : log) b.append(l).append('\n');
+            importLog.setText(b);
+        }
+        ticker.postDelayed(this::tick, 500);
+    }
+
+    private static List<String> readLog(File log) {
+        List<String> lines = new ArrayList<>();
+        try (BufferedReader in = new BufferedReader(new FileReader(log))) {
+            for (String l; (l = in.readLine()) != null; )
+                if (!l.isEmpty()) lines.add(l);
+        } catch (IOException e) {
+            // no log yet: the job hasn't written anything
+        }
+        if (lines.size() > 14) lines.subList(0, lines.size() - 14).clear();
+        return lines;
+    }
+
     // ---- what's chosen --------------------------------------------------------------------------------------------------
 
     private void showResult() {
@@ -442,6 +653,7 @@ public final class SetupActivity extends Activity {
             if (first == null) first = changeData;
         }
         action(tr("GPU driver", "GPU 驱动"), false, v -> startActivity(new Intent(this, DriverActivity.class)));
+        action(tr("Import from NSP", "从 NSP 导入"), !r.ready(), v -> showImport());
         if (message != null) say(message.get(), color);
         first.requestFocus();
     }

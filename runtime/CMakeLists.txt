@@ -200,7 +200,7 @@ target_link_libraries(nier_loader PRIVATE loader_core dl)
 
 # Importador NSP→deployment (tools/import_nsp.py port): también ejecutable de consola
 # para probarlo en el dispositivo con adb (nsp_import_test).
-add_library(nsp_import STATIC src/importer/aes.cpp src/importer/nsp_import.cpp)
+add_library(nsp_import STATIC src/importer/aes.cpp src/importer/tiny_aes.c src/importer/nsp_import.cpp)
 target_include_directories(nsp_import PUBLIC src/importer)
 add_executable(nsp_import_test src/importer/nsp_main.cpp)
 target_link_libraries(nsp_import_test PRIVATE nsp_import)

@@ -591,30 +591,34 @@ bool decompress_nso(const std::vector<uint8_t>& data, std::vector<uint8_t>& out,
     return true;
 }
 
-bool extract_exefs(const Nca& nca, const Section& s, const std::string& outdir,
+bool extract_exefs(const Nca& nca, const Section& s, const std::string& outdir, bool test_mode,
                    const std::function<void(const std::string&)>& log, std::string& err) {
     std::vector<Pfs0Entry> entries;
     std::vector<uint8_t> raw;
     if (!nca.read_pfs0(s, entries, raw, err)) return false;
-    mkdirs(outdir);
-    for (const auto& e : entries) {
-        if (e.off + e.size > raw.size()) { err = "ExeFS entry out of range: " + e.name; return false; }
-        FILE* g = fopen((outdir + "/" + e.name).c_str(), "wb");
-        if (!g) { err = "cannot write " + e.name; return false; }
-        fwrite(raw.data() + e.off, 1, e.size, g);
-        fclose(g);
+    if (!test_mode) {
+        mkdirs(outdir);
+        for (const auto& e : entries) {
+            if (e.off + e.size > raw.size()) { err = "ExeFS entry out of range: " + e.name; return false; }
+            FILE* g = fopen((outdir + "/" + e.name).c_str(), "wb");
+            if (!g) { err = "cannot write " + e.name; return false; }
+            fwrite(raw.data() + e.off, 1, e.size, g);
+            fclose(g);
+        }
     }
-    // main NSO decompress + build ID report
+    // main NSO decompress + build ID report (verified in test mode too, nothing written)
     for (const auto& e : entries) {
         if (e.name != "main") continue;
         std::vector<uint8_t> blob(raw.begin() + e.off, raw.begin() + e.off + e.size);
         std::vector<uint8_t> dec;
         std::string bid;
         if (!decompress_nso(blob, dec, bid, err)) return false;
-        FILE* g = fopen((outdir + "/main").c_str(), "wb");
-        if (!g) { err = "cannot write main"; return false; }
-        fwrite(dec.data(), 1, dec.size(), g);
-        fclose(g);
+        if (!test_mode) {
+            FILE* g = fopen((outdir + "/main").c_str(), "wb");
+            if (!g) { err = "cannot write main"; return false; }
+            fwrite(dec.data(), 1, dec.size(), g);
+            fclose(g);
+        }
         bool match = bid == kJp1601BuildId;
         char msg[160];
         snprintf(msg, sizeof msg, "main NSO: %llu -> %zu bytes, build_id=%s %s", (unsigned long long)e.size,
@@ -704,13 +708,13 @@ bool extract_romfs(Nca& nca, const Section& s, const std::string& outdir, bool t
     v.nca = &nca;
     v.sec = &s;
     if (!nca.romfs_files(s, v.files, v.root_vo, v.data_off, err)) return false;
-    mkdirs(outdir);
+    if (!test_mode) mkdirs(outdir);
     uint64_t total = 0;
     for (const auto& rf : v.files) {
         std::string dst = outdir + "/" + rf.path;
-        mkdirs(parent_dir(dst));
-        if (test_mode && rf.size > 16ull * 1024 * 1024) {
-            // test mode: decrypt + verify head only
+        if (!test_mode) mkdirs(parent_dir(dst));
+        if (test_mode) {
+            // test mode: decrypt + verify head only, write nothing (any file size)
             std::vector<uint8_t> head;
             uint64_t abs = v.root_vo + v.data_off + rf.off;
             if (s.enc == 4) {
@@ -909,7 +913,7 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
     if (has_patch && patch_exefs) {
         std::string exefs_out = out_dir + "/exefs";
         log("[2/3] ExeFS -> " + exefs_out);
-        if (!extract_exefs(patch_prog, *patch_exefs, exefs_out, log, err)) return false;
+        if (!extract_exefs(patch_prog, *patch_exefs, exefs_out, test_mode, log, err)) return false;
     }
 
     // ---- 3) DLC
@@ -921,7 +925,7 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
             char tids[32];
             snprintf(tids, sizeof tids, "%016llx", (unsigned long long)d.tid);
             std::string ddir = out_dir + "/aoc/" + tids;
-            mkdirs(ddir);
+            if (!test_mode) mkdirs(ddir);
             bool done = false;
             for (auto& s : d.nca->sections) {
                 if (s.fs_type != 0) continue;
