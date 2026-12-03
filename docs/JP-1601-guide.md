@@ -13,7 +13,7 @@ App 只读**解密后的普通文件夹**，不认识 NSP/NSZ/NCA 等打包格�
 
 | # | 内容 | 必需 | 说明 |
 |---|------|------|------|
-| 1 | **ExeFS**（16.0.1） | ✅ | 含 `main`、`main.npdm`、`sdk` 等。`main` 的 build ID 必须是 `55d50ca1805e9c5bba508d601add852f255a32ba`（App 会校验） |
+| 1 | **ExeFS**（16.0.1） | ✅ | 含 `main`、`main.npdm`、`sdk` 等。日版 `main` 的 build ID 为 `92df51d37268a38cb6ddb55d01aca7c02ae5a587`（实测；WW 版是 `55d50ca1...` 勿混用） |
 | 2 | **RomFS**（16.0.1） | ✅ | 打好 16.0.1 更新的完整 RomFS 目录树（`natives/`、`re_chunk_000.pak` 及 `re_chunk_000.pak.patch_XXX.pak` 等） |
 | 3 | **DLC RomFS 文件夹** | 可选 | 每个已购 DLC 一个文件夹，**文件夹名必须含 DLC 的 TitleID**（如 `0100559011741089`）；或命名 `aoc/<index>` |
 | 4 | `rutas.txt` | 可选 | 手写 index→路径 映射（见下文），不放则 App 自动扫描 |
@@ -119,7 +119,7 @@ aoc 137=/storage/emulated/0/MHRise/aoc/0100559011741089
 
 ## 五、本分支相对上游（klark231 / IamWilmar）的改动
 
-- 日版 16.0.1 全部 hook 偏移按日版 main 实测校准（`55d50ca1...`）
+- 日版 16.0.1 全部 hook 偏移按日版 main 实测校准（build ID `92df51d3...`，从 NSO 头 0x40-0x53 读取）
 - 美版偏移还原 + `sin_hooks` kill switch
 - Windows 构建链修复（Ninja/d8/SDK 路径），可出签名 APK
 - 曙光 DLC 验证：确认 index 137 授权机制并实测通过（弹窗消失、大师等级内容正常）
