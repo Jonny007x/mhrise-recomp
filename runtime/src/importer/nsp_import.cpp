@@ -329,6 +329,7 @@ struct Nca {
     // seeding in import_nsp doesn't need to touch the bktr map (operator[] would insert
     // an empty entry and make romfs_files skip bktr_init).
     File* base_file = nullptr;
+    uint64_t base_nca_off = 0;  // base NCA 在宿主文件内的起点（base_st 是 NCA 内偏移，读取时必须加上）
     uint64_t base_st = 0;
     uint8_t base_sc[8] = {};
     std::vector<uint8_t> base_key;
@@ -424,7 +425,7 @@ struct Nca {
                 uint64_t blk = (base_st + aligned) >> 4;
                 for (int i = 0; i < 8; i++) iv[8 + i] = (uint8_t)(blk >> (56 - 8 * i));
                 size_t want = n + r < 0x10000 ? n + r : 0x10000;
-                ct = base_file->read_vec(base_st + aligned, want);
+                ct = base_file->read_vec(base_nca_off + base_st + aligned, want);
                 aes::aes128_init_encrypt(a, base_key.data());
                 pt = aes::aes_ctr_decrypt(a, iv, ct.data(), ct.size());
             } else {
@@ -896,6 +897,7 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
     if (has_patch && patch_romfs) {
         if (has_base && base_romfs) {
             patch_prog.base_st = base_romfs->start;
+            patch_prog.base_nca_off = base_prog.base;
             memcpy(patch_prog.base_sc, base_romfs->sc, 8);
             patch_prog.base_key = base_prog.key;
             patch_prog.base_file = base_prog.f;

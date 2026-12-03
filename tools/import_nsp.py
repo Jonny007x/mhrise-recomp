@@ -273,7 +273,8 @@ class Nca:
 
 # base 文件读取辅助（C++ 端：直接 open 第二个文件）
 def base_read(nca, abs_off, n):
-    nca.f.seek(abs_off)
+    # abs_off 相对 base NCA 起点；base NCA 若嵌在 NSP 内需加上其宿主偏移
+    nca.f.seek(getattr(nca, 'base_nca_off', 0) + abs_off)
     return nca.f.read(n)
 
 def f_read(f, off, n):
@@ -466,6 +467,7 @@ def import_nsp2(keys_path, outdir, nsp_paths, test=False):
         if 'romfs' in base:
             bnca, bsec = base['romfs']
             nca.base_st = bsec['start']; nca.base_sc = bsec['sc']; nca.base_key = bnca.key
+            nca.base_nca_off = bnca.base  # base NCA 在宿主文件（NSP）内的起点
         print('\n[1/3] RomFS = BKTR 合并视图提取 → %s' % romfs_out)
         total, skipped = extract_romfs(nca, sec, romfs_out, big_limit=big)
     elif base:
