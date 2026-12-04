@@ -42,6 +42,12 @@ resolution drops for a moment instead of the frame rate, and FSR 1 scales the pi
 
 The log (`log.txt` in the data folder) says what the port picked for your phone.
 
+**Tested devices** (base game + Sunbreak playable, imported from NSP):
+
+- OnePlus 13 (Snapdragon 8 Elite, Adreno 830)
+- Xiaomi 13 (Snapdragon 8 Gen 2, Adreno 740) — verified on both the stock Qualcomm driver and Turnip, with the
+  full NSP import path (base + 16.0.1 update NSP, 10.7 GB BKTR patch data, all 264 DLC markers)
+
 ## What's in it
 
 - **Touch controls** laid out like a real controller, with a full editor (size, position, opacity, your own pictures
@@ -55,6 +61,28 @@ The log (`log.txt` in the data folder) says what the port picked for your phone.
 
 ## What you need
 
+Two ways to get the game onto the phone — **import NSP files directly** (new, easiest) or copy plain extracted
+folders as before:
+
+### Option A — import NSP files directly (recommended)
+
+No PC extraction, no folder juggling: the app unpacks the game itself.
+
+1. Put your own NSP dumps on the device (or a USB drive / SD card): the **base game NSP**, the **update NSP
+   (16.0.1)** — Sunbreak's data ships inside the update — and your **keys file** (`hb.keys` / `prod.keys`, dumped
+   from your own console).
+2. Open the app, choose **Import from NSP**, pick the keys file and the NSP files, and press **Start import**.
+   The app decrypts the NSPs and writes the ExeFS, RomFS and the DLC marker files (`re_dlc_000.pak`, one per
+   DLC index, generated automatically) into your game folder. Progress is shown per file.
+3. When it finishes, press **Start game** as usual.
+
+The importer decrypts BKTR (patched) NCA sections correctly — including the big 10.7 GB Sunbreak
+`re_chunk_000.pak.patch_001.pak`, verified byte-for-byte against a console dump during testing — and writes
+DLC "purchased" marker files for every DLC index automatically. It does
+**not** import DLC NSPs yet: the markers cover them instead.
+
+### Option B — plain extracted folders
+
 - **The game files of version 16.0.1**, already extracted on your own console, as plain folders:
   - **ExeFS** — the folder with `main`, `main.npdm`, `sdk`, … of the game *with update 16.0.1 applied*
     (the app checks the build ID of `main`: `55d50ca1805e9c5bba508d601add852f255a32ba`).
@@ -64,9 +92,9 @@ The log (`log.txt` in the data folder) says what the port picked for your phone.
   apart. Folders named `aoc/<index>` also work.
 - Enough free space for the game plus about 1 GB for the shader cache and saves (internal storage or SD card).
 
-**Where do the files come from?** From your own copy of the game: if your console runs custom firmware, its homebrew
-tools can extract the ExeFS and RomFS for you. The app only reads those plain folders (it doesn't open packaged or
-protected files), which keeps it simple, and it will tell you exactly what is missing if a folder isn't usable. Questions
+**Where do the files come from?** From your own copy of the game: either import your own NSP dumps directly
+(Option A), or extract the ExeFS and RomFS with your console's homebrew tools (Option B). Either way the app
+only reads files that came from the copy you bought. Questions
 about the app itself are always welcome in the issues; just please don't share or ask for game files there.
 
 ## Install and first run
