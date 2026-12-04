@@ -639,7 +639,7 @@ public final class SetupActivity extends Activity {
             for (String l : log) b.append(l).append('\n');
             importLog.setText(b);
         }
-        ticker.postDelayed(this::tick, 500);
+        ticker.postDelayed(this::tick, 1000);  // 1s 刷新一次（用户要求；数据源本身也按 1s 节流落盘）
     }
 
     private static String readFirstLine(File f) {

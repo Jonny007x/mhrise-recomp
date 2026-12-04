@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cstdint>
+#include <ctime>
 #include <map>
 #include <set>
 #include <memory>
@@ -128,11 +129,13 @@ struct ProgressWriter {
     bool armed = false;
     size_t last_idx = 0;
     uint64_t last_bytes = 0;
+    time_t last_sec = 0;
     void begin(const std::string& dir) {
         path = dir + "/import_progress.txt";
         armed = true;
         last_idx = 0;
         last_bytes = 0;
+        last_sec = 0;
     }
     void write(const std::string& nsp_name, int nsp_idx, int nsp_total, const char* phase,
                size_t idx, size_t total, uint64_t done, uint64_t total_bytes) {
@@ -147,15 +150,17 @@ struct ProgressWriter {
             fclose(f);
         }
     }
-    // 逐条目调用时的节流包装：每 64 个条目或每 64MB 落一次盘
+    // 逐条目调用时的节流包装：每 64 个条目、每 64MB 或每 1 秒落一次盘（用户要求 1s 刷新）
     void maybe(const std::string& nsp_name, int nsp_idx, int nsp_total, const char* phase,
                size_t idx, size_t total, uint64_t done, uint64_t total_bytes) {
         if (!armed) return;
+        time_t now = time(nullptr);
         if (idx == total || idx - last_idx >= 64 || done - last_bytes >= (64ull << 20) ||
-            last_bytes == 0) {
+            last_bytes == 0 || now - last_sec >= 1) {
             write(nsp_name, nsp_idx, nsp_total, phase, idx, total, done, total_bytes);
             last_idx = idx;
             last_bytes = done;
+            last_sec = now;
         }
     }
 };
