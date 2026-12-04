@@ -1,0 +1,292 @@
+[RiseLua] Player probe entry points differ from the verified NS build
+[android] last run ended 2026-12-03 21:23:28: the app was updated (stop io.github.iamwilmar.mhriseport due to killDueToPackageUpdate) (memory 0 MB, 0 MB resident)
+[entrada] mando: zona muerta 12 %, gatillos desde 35 %, stick derecho según el mando, 0 combo(s)
+[rutas] de rutas.txt: exefs /storage/emulated/0/nsp_test/exefs, romfs /storage/emulated/0/nsp_test/romfs, 264 DLC
+[gpu] boost off
+[pantalla] barras del sistema ocultas (modo inmersivo): sí
+main en 0x7813f5f000 (300.4 MB), 1171 símbolos, 2354964 relocaciones
+main: 5867 lecturas de tpidr_el0 van al TLS propio del juego
+imports: 960 libnnsdk, 170 host, 2 datos del sdk, 0 datos a cero, 7 weak a 0, 0 stubs
+hilo principal con 1024 KB de pila
+→ nninitStartup
+[nnsdk] heap: 3285 MB de memoria virtual reservados en 0x773d800000 (memfd)
+[nnsdk] SetMemoryHeapSize 2964 MB (antes 0 MB)
+[nnsdk] AllocateMemoryBlock 0x773d800000 +8192 KB
+[nnsdk] StandardAllocator 0x7826981aa0: región 0x773d800000 +8192 KB (se usa el malloc de bionic)
+→ DT_INIT (constructores)
+TLS del juego: 104 bytes (20 de .tdata), alineado a 8, en TP+0x10; 1 hilos ya tenían bloque
+→ nnMain
+[rutas] de rutas.txt: exefs /storage/emulated/0/nsp_test/exefs, romfs /storage/emulated/0/nsp_test/romfs, 264 DLC
+[fs] rom: -> /storage/emulated/0/nsp_test/romfs (solo lectura)
+[fs] abre rom:/natives/NSW/runtime.args
+[nvn] switch fs_trace: off
+[nnsdk] AllocateMemoryBlock 0x773e000000 +387072 KB
+[nnsdk] AllocateMemoryBlock 0x7755a00000 +387072 KB
+[nnsdk] AllocateMemoryBlock 0x776d400000 +731136 KB
+[nnsdk] AllocateMemoryBlock 0x7799e00000 +65536 KB
+[nnsdk] AllocateMemoryBlock 0x779de00000 +32768 KB
+[nnsdk] CreateExpHeap 0x779de00000 +32768 KB (opciones 0x4)
+[nnsdk] hilo 'FileReader' fn=0x781ab9f87c arg=0x0 pila=512 KB núcleo 2
+[nnsdk] AllocateMemoryBlock 0x779fe00000 +8192 KB
+[socket] Initialize: consola sin red (solo 127.0.0.1)
+[nnsdk] hilo 'LibcurlResolver' fn=0x7815d4fe68 arg=0x776d2f0b90 pila=16 KB núcleo 1
+[nnsdk] hilo 'os.detail.NetworkThread' fn=0x781abd225c arg=0x776d2f0e78 pila=512 KB núcleo 1
+[oe] mode: handheld
+[nnsdk] hilo 'SaveThread_SerializeManager' fn=0x781abd225c arg=0x776cdd6490 pila=256 KB núcleo -1
+[fs] abre rom:/re_chunk_000.pak
+[oe] idioma: zh-Hans
+[nnsdk] hilo 'MessageSuperviseThread' fn=0x781abd225c arg=0x7758d4cb58 pila=128 KB núcleo -1
+[nnsdk] hilo 'AppletThread' fn=0x781abd225c arg=0x776a869f88 pila=1024 KB núcleo -1
+[nnsdk] hilo 'Renderer::DelayEndTask' fn=0x781abd225c arg=0x7758d50de0 pila=512 KB núcleo 2
+[nnsdk] AllocateMemoryBlock 0x77a0600000 +22528 KB
+[nnsdk] AllocateMemoryBlock 0x77a1c00000 +18432 KB
+[nnsdk] StandardAllocator 0x7768071098: región 0x77a1c00000 +18432 KB (se usa el malloc de bionic)
+[nvn] bootstrap: nvnDeviceGetProcAddress
+[nvn] subgrupos: tamaño 64, etapas 0x30, operaciones 0xbf
+[nvn] GPU: Adreno (TM) 740, Vulkan 1.3.128, driver 0x802a4001
+[nvn] extensión VK_EXT_external_memory_host: no
+[nvn] extensión VK_EXT_vertex_attribute_divisor: sí
+[nvn] extensión VK_EXT_custom_border_color: sí
+[nvn] extensión VK_EXT_descriptor_indexing: sí
+[nvn] extensión VK_EXT_sampler_filter_minmax: sí
+[nvn] extensión VK_EXT_index_type_uint8: sí
+[nvn] extensión VK_EXT_extended_dynamic_state: sí
+[nvn] extensión VK_KHR_imageless_framebuffer: sí
+[nvn] extensión VK_EXT_depth_clip_enable: sí
+[nvn] extensión VK_KHR_dynamic_rendering: sí
+[nvn] extensión VK_QCOM_render_pass_store_ops: sí
+[nvn] límites: salidas de vértice 128, entradas de fragmento 112, geometry entradas 128 salidas 128 vértices 1024
+[nvn] memoria: máx. 4294967295 reservas, granularidad buffer/imagen 1
+[nvn] memoria: heap 0 de 11189 MB, flags 0x1
+[nvn] memoria: heap 1 de 256 MB, flags 0x1
+[nvn] features: ASTC 1, BC 1, ETC2 1, geometry 1, tess 1, anisotropía 1, escrituras en vértice 1 y fragmento 1
+[nvn] extended dynamic state: off
+[nvn] vertex input dynamic state: off
+[nvn] shaderDrawParameters: sí, draw_indirect_count: sí
+[nvn] variablePointersStorageBuffer: yes
+[nvn] descriptor_indexing: no uniforme (texturas) 1, runtimeDescriptorArray 1, partiallyBound 1, updateAfterBind (texturas) 1, variableDescriptorCount 1
+[nvn] custom_border_color: 1, sin formato 1, hasta 4000 samplers
+[nvn] shaderFloat16: sí
+[nvn] dispositivo 0x7758d914c0 listo (flags 0x100)
+[nvn] WindowOriginMode 1
+[nvn] DepthMode 1
+[nnsdk] AllocateMemoryBlock 0x77a2e00000 +2048 KB
+[nnsdk] AllocateMemoryBlock 0x77a3000000 +1372160 KB
+[nvn] memory pool 0x7768072700 virtual: 67108864 KB, flags 0x2a1, memoria 0x673d759000
+[nnsdk] hilo 'Renderer::ParallelExecutor' fn=0x781abd225c arg=0x7768071788 pila=512 KB núcleo 2
+[nvn] switch no_recycle: off
+[nvn] switch no_cb_cache: off
+[nnsdk] afinidad: núcleos grandes 0xf8 de 0xff
+[nvn] switch no_affinity: off
+[nnsdk] hilo crítico 'NvnSubmit' (tid 5648): núcleos grandes
+[nvn] switch no_submit_priority: off
+[nvn] prioridad de NvnSubmit: nice -10
+[nvn] caché de pipelines: 0 KB leídos de la SD
+[nvn] switch no_warmup: off
+[nvn] switch single_thread_pipelines: off
+[nvn] timestamps de la GPU: 48 bits, 52.083 ns por tick (x32.00 a ticks de NVN)
+[nvn] precalentado: 0 pipelines apuntadas en /storage/emulated/0/nsp_test/pipelines_estado.bin (0 KB)
+[nvn] switch breadcrumbs: off
+[nvn] switch no_warmup: off
+[nvn] switch breadcrumbs_compute: off
+[nvn] switch breadcrumbs_light: off
+[nvn] switch no_compute_fill: off
+[nvn] switch no_compute_fill: off
+[nvn] switch breadcrumbs_compute: off
+[nvn] switch breadcrumbs_light: off
+[nvn] switch breadcrumbs_light: off
+[nvn] switch single_submit: off
+[nvn] switch ts_cpu: off
+[nvn] switch no_gs_skip: off
+[nvn] switch verbose_log: off
+[nvn] switch fast_depth: off
+[nvn] switch ts_no_lsfg: off
+[nvn] switch no_generations: off
+[nvn] switch verbose_log: off
+[nvn] switch pipelines_per_stage: off
+[nvn] switch verbose_log: off
+[nvn] switch perf_stats: off
+[nvn] switch no_deferred_clear: off
+[nvn] switch no_same_rt: off
+[nvn] switch no_lazy_barrier: off
+[nvn] switch no_written_only: off
+[nvn] switch no_store_ops: off
+[nvn] switch no_area: off
+[nvn] switch no_ubwc: off
+[nvn] switch tight_barriers_pass: off
+[nvn] switch merged_passes: off
+[nvn] switch no_async_pipelines: off
+[nvn] switch no_low_table: off
+[nvn] switch no_split_tables: off
+[nvn] switch inspect_per_pass: off
+[nvn] switch tight_barriers: off
+[nvn] switch barrier_bits: off
+[nvn] switch no_overlay_gaps: off
+[nvn] switch no_patch_overlays: off
+[nvn] switch no_keep_overlays: off
+[nvn] switch no_merge_reads: off
+[nvn] switch no_split_overlays: off
+[nvn] switch watch_nan: off
+[nvn] switch trace_print: off
+[nvn] switch read_after_dispatch: off
+[nvn] switch no_texture_watch: off
+[nvn] switch no_bindless: off
+[nvn] switch af_compare: off
+[nvn] switch game_af: off
+[nvn] switch no_shadows: off
+[nvn] switch no_fixed_sampler: off
+[nvn] switch image_base_128: off
+[nvn] switch no_set_cache: off
+[nvn] switch templates: off
+[nvn] switch no_skip_set1: off
+[nvn] switch no_layout_memo: off
+[nvn] switch watch_vertices: off
+[nvn] switch no_vertex_front: off
+[nvn] switch watch_overlays: off
+[nvn] switch no_pipeline_memo: off
+[nvn] switch no_fast_bindless: off
+[nvn] switch no_readback_copies: off
+[nvn] switch use_return: off
+[nvn] memoria de texturas: bloque 0 de 64 MB
+[nvn] switch no_mirrors_at_start: off
+[nvn] switch use_return: off
+[nvn] switch verbose_log: off
+[nvn] ventana con intervalo de presentación 0
+[nvn] swapchain 2296x1080 (transformación actual 0x2, usada 0x1)
+[nvn] switch capture_layers: off
+[nvn] swapchain 2296x1080, 4 imágenes, formato 37, present fences 1
+[nvn] recorte de la ventana 0,0 1280x720
+[nvn] memory pool 0x7758dcdc60 físico: 4096 KB, flags 0x10a, memoria 0x77f4400000
+[nvn] memory pool 0x7758dcdb08 físico: 4096 KB, flags 0x10a, memoria 0x77f4000000
+[nvn] memory pool 0x7758dcd9b0 físico: 4096 KB, flags 0x10a, memoria 0x77f3c00000
+[nvn] memory pool 0x7758dcd858 físico: 4096 KB, flags 0x10a, memoria 0x77f3800000
+[nvn] memory pool 0x7758dcd700 físico: 4096 KB, flags 0x10a, memoria 0x77f3400000
+[nvn] memory pool 0x7758dcd5a8 físico: 4096 KB, flags 0x10a, memoria 0x77f3000000
+[nvn] MapVirtual 0x7768072700: +0x0 <- 0x7758dcdc60+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x400000 <- 0x7758dcdb08+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x800000 <- 0x7758dcd9b0+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0xc00000 <- 0x7758dcd858+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x1000000 <- 0x7758dcd700+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x1400000 <- 0x7758dcd5a8+0x0 (4096 KB, clase 0x100)
+[nvn] memory pool 0x7758dcd450 físico: 4096 KB, flags 0x10a, memoria 0x77f2c00000
+[nvn] memory pool 0x7758dcd2f8 físico: 4096 KB, flags 0x10a, memoria 0x77f2800000
+[nvn] memory pool 0x7758dcd1a0 físico: 4096 KB, flags 0x10a, memoria 0x77f2400000
+[nvn] memory pool 0x7758dcd048 físico: 4096 KB, flags 0x10a, memoria 0x77f2000000
+[nvn] memory pool 0x7758dccef0 físico: 4096 KB, flags 0x10a, memoria 0x77f1c00000
+[nvn] MapVirtual 0x7768072700: +0x1800000 <- 0x7758dcd450+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x1c00000 <- 0x7758dcd2f8+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x2000000 <- 0x7758dcd1a0+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x2400000 <- 0x7758dcd048+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x2800000 <- 0x7758dccef0+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x2c00000 <- 0x7758dccd98+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x3000000 <- 0x7758dccc40+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x3400000 <- 0x7758dccae8+0x0 (4096 KB, clase 0x100)
+[nvn] MapVirtual 0x7768072700: +0x3800000 <- 0x7758dcc6e0+0x0 (2048 KB, clase 0x100)
+[nvn] registro con niveles: textura 15 256x256 formato 0x3f niveles 5 -> vista base 0 cuenta 1 (id 4640)
+[nvn] registro con niveles: textura 15 256x256 formato 0x3f niveles 5 -> vista base 1 cuenta 1 (id 4672)
+[nvn] registro con niveles: textura 15 256x256 formato 0x3f niveles 5 -> vista base 2 cuenta 1 (id 4704)
+[nvn] registro con niveles: textura 15 256x256 formato 0x3f niveles 5 -> vista base 3 cuenta 1 (id 4736)
+[nvn] registro con niveles: textura 15 256x256 formato 0x3f niveles 5 -> vista base 4 cuenta 1 (id 4768)
+[nvn] MapVirtual 0x7768072700: +0x3c00000 <- 0x7758dcc2d8+0x0 (4096 KB, clase 0xfd)
+[nvn] MapVirtual 0x7768072700: +0x4000000 <- 0x7758dcc180+0x0 (4096 KB, clase 0xfd)
+[nvn] MapVirtual 0x7768072700: +0x4400000 <- 0x7758dcc028+0x0 (4096 KB, clase 0xfd)
+[nvn] MapVirtual 0x7768072700: +0x4800000 <- 0x7758dcbed0+0x0 (4096 KB, clase 0xfd)
+[nvn] MapVirtual 0x7768072700: +0x4c00000 <- 0x7758dcbd78+0x0 (4096 KB, clase 0xfd)
+[nvn] MapVirtual 0x7768072700: +0x5000000 <- 0x7758dcbc20+0x0 (4096 KB, clase 0xfd)
+[nvn] MapVirtual 0x7768072700: +0x5400000 <- 0x7758dcbac8+0x0 (4096 KB, clase 0xfd)
+[nvn] MapVirtual 0x7768072700: +0x5800000 <- 0x7758dcb970+0x0 (4096 KB, clase 0xfd)
+[nvn] MapVirtual 0x7768072700: +0x5c00000 <- 0x7758dcb818+0x0 (4096 KB, clase 0xfd)
+[nnsdk] hilo 'RenderStreamingResourceSystem' fn=0x781abd225c arg=0x7768046748 pila=512 KB núcleo -1
+[nnsdk] hilo 'StreamingSystem::streaming' fn=0x781abd225c arg=0x7768047050 pila=512 KB núcleo -1
+[hid] SetSupportedNpadIdType: 0x20 0 0x1 0x2 0x3 0x4 0x5 0x6 0x7
+[hid] SetSupportedNpadStyleSet 0x1f
+[fs] abre rom:/nsw_sys/customizedDictionary/dictionary_ja.a
+[nnsdk] hilo 'HDVibrationThread' fn=0x781abd225c arg=0x7767f7aa50 pila=256 KB núcleo -1
+[nnsdk] hilo 'CastAsyncThread' fn=0x781abd225c arg=0x776172fda8 pila=256 KB núcleo -1
+[nnsdk] hilo 'NetUtilThread' fn=0x781abd225c arg=0x7767cf53e8 pila=512 KB núcleo -1
+[nnsdk] hilo 'MovieBuffering' fn=0x781abd225c arg=0x7767cf7050 pila=1024 KB núcleo -1
+[nnsdk] hilo 'MovieDispatcher' fn=0x781abd225c arg=0x7767cf6bd0 pila=2048 KB núcleo -1
+[nnsdk] hilo 'NNFCThread0' fn=0x781abd225c arg=0x7767cf9d98 pila=128 KB núcleo -1
+[nnsdk] hilo 'GameThread' fn=0x781abd225c arg=0x775655ec88 pila=4096 KB núcleo -1
+[nnsdk] hilo 'JobThread(High)' fn=0x781abd225c arg=0x7767ce0038 pila=2048 KB núcleo 1
+[nnsdk] hilo 'JobThread(High)' fn=0x781abd225c arg=0x7767ce0498 pila=2048 KB núcleo 2
+[nnsdk] hilo 'JobThread(Low)' fn=0x781abd225c arg=0x7767ce08f8 pila=2048 KB núcleo -1
+[nnsdk] hilo 'ResourceManager::loadProc' fn=0x781abd225c arg=0x775659b6c0 pila=512 KB núcleo -1
+[nnsdk] hilo 'ResourceManager::parallelProc' fn=0x781abd225c arg=0x775659bdf8 pila=512 KB núcleo -1
+[nnsdk] hilo 'BcatMountThread' fn=0x781abd225c arg=0x776d2f0740 pila=128 KB núcleo -1
+[nnsdk] hilo 'SaveThread' fn=0x781abd225c arg=0x776cdd5f80 pila=256 KB núcleo -1
+[nnsdk] hilo 'DyingMessageThread' fn=0x781abd225c arg=0x7758d4d7e8 pila=64 KB núcleo -1
+[nnsdk] hilo 'AddOnContent' fn=0x781abd225c arg=0xb400007a44ce9e88 pila=512 KB núcleo -1
+[fs] abre rom:/re_chunk_000.pak
+[fs] no existe: rom:/re_chunk_000.pak.patch_000.pak
+[fs] abre rom:/re_chunk_000.pak.patch_001.pak
+[nnsdk] hilo 'CompressedFileReader' fn=0x781abd225c arg=0xb400007a44cea2a0 pila=256 KB núcleo -1
+[nnsdk] hilo 'GetInlineKeyboardImageThread' fn=0x781abd225c arg=0x7767d29100 pila=64 KB núcleo -1
+[audio] AcquireAudioDeviceNotificationForOutput 0x77613b2918 en 'JobThread(High)' (desde 0x781ba2cae4): primera, con aviso
+[nvn] switch audio_warning_v1: off
+[nvn] switch verbose_log: off
+[nnsdk] hilo crítico 'Renderer::Delay' (tid 5646): núcleos grandes
+[nnsdk] afinidad de 'NvnSubmit' perdida (era 0xb8): se vuelve a poner
+[nnsdk] afinidad de 'Renderer::Delay' perdida (era 0xb8): se vuelve a poner
+[nvn] switch no_adpf: off
+[nvn] performance hints (ADPF): yes
+[nvn] intervalo de presentación 1
+[nvn] switch 60fps: off
+[nvn] performance hints: session refused with 2 threads, target 33.3 ms
+[nvn] switch fps_45: off
+[nvn] switch fps_40: off
+[nvn] switch fps_25: off
+[nvn] switch fps_20: off
+[nvn] switch sin_hooks: off
+[nvn] reloj del juego: MH Rise 16.0.1 JP (App en main+0x129f6348)
+[nvn] reloj del juego: MaxFps 6000
+[nvn] switch sin_hooks: off
+[nvn] resolución dinámica: MH Rise 16.0.1 JP (Renderer en main+0x129f6538, ImageQualityRate en +0x1a78)
+[nvn] switch sin_hooks: off
+[nvn] game settings: MH Rise 16.0.1 (shadows, model detail, texture detail and renderer switches available)
+[nvn] switch shadow_quarter: off
+[nvn] switch shadow_half: off
+[nvn] switch model_detail_min: off
+[nvn] switch model_detail_lowest: off
+[nvn] switch model_detail_low: off
+[nvn] switch model_detail_high: off
+[nvn] switch texture_bias_2: off
+[nvn] switch texture_bias_1: off
+[nvn] switch no_foliage_sway: off
+[nvn] game settings: foliage sway is 1 in the game
+[nvn] game settings: foliage sway in shadows is 0 in the game
+[nvn] game settings: dynamic shadows is 1 in the game
+[nvn] switch no_dynamic_shadows: off
+[nvn] switch effects_lowest: off
+[nvn] switch effects_lower: off
+[nvn] game settings: effects buffer is 2 in the game
+[nvn] switch no_ao: off
+[nvn] game settings: ambient occlusion is 1 in the game
+[nvn] game settings: SmallObjectCullingRatio = 65536
+[nvn] game settings: DefaultShadowLodBias = 0
+[nvn] switch no_gpu_occlusion: off
+[nvn] game settings: GPU occlusion culling is 0 in the game
+[nvn] ritmo de presentación: 16.7 ms por frame (60 fps)
+[nvn] switch async_present: off
+[nvn] switch aspect_4_3: off
+[nvn] switch aspect_16_10: off
+[nvn] switch aspect_21_9: off
+[nvn] switch aspect_stretch: off
+[nvn] switch lsfg: off
+[nvn] switch no_fps: off
+[nvn] switch no_hud_frametime: off
+[nvn] switch no_hud_gpu: off
+[nvn] hud: GPU load from /sys/class/kgsl/kgsl-3d0/gpubusy
+[nvn] switch no_hud_frametime: off
+[nvn] switch no_hud_cpu: off
+[nvn] switch no_hud_gpu: off
+[nvn] switch no_hud_ram: off
+[nvn] switch no_hud_heat: off
+[nvn] switch no_hud_shaders: off
+[nvn] thermal headroom: yes
+[nvn] switch verbose_log: off
+[nvn] switch breadcrumbs: off
+[nvn] switch breadcrumbs_compute: off
+[nvn] switch breadcrumbs_light: off
+[nvn] switch capture_flash: off
+[nvn] switch profile_30: off
