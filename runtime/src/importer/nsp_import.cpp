@@ -794,6 +794,10 @@ bool extract_romfs(Nca& nca, const Section& s, const std::string& outdir, bool t
                 return false;
             }
             left -= chunk.size();
+            // report mid-file too: re_chunk_000.pak alone is ~7 GB, per-file-only
+            // updates would freeze the progress bar for minutes on big paks
+            pw.maybe(nsp_name, nsp_idx, nsp_total, phase, done_idx, v.files.size(),
+                     total + (rf.size - left), grand_total);
         }
         fclose(g);
         total += rf.size;
