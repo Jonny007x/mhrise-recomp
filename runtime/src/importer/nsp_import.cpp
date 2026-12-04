@@ -120,6 +120,46 @@ bool ends_with(const std::string& s, const char* suffix) {
     return s.size() >= n && s.compare(s.size() - n, n, suffix) == 0;
 }
 
+// 单行进度文件（SetupActivity 的导入进度条每 500ms 读它）：覆盖写，行格式
+//   nsp_idx|nsp_total|nsp_name|phase|item_idx|item_total|bytes_done|bytes_total
+// 与 import_log.txt 分开，避免让 Java 去解析逐文件的长日志。
+struct ProgressWriter {
+    std::string path;
+    bool armed = false;
+    size_t last_idx = 0;
+    uint64_t last_bytes = 0;
+    void begin(const std::string& dir) {
+        path = dir + "/import_progress.txt";
+        armed = true;
+        last_idx = 0;
+        last_bytes = 0;
+    }
+    void write(const std::string& nsp_name, int nsp_idx, int nsp_total, const char* phase,
+               size_t idx, size_t total, uint64_t done, uint64_t total_bytes) {
+        if (!armed) return;
+        char buf[512];
+        snprintf(buf, sizeof buf, "%d|%d|%s|%s|%zu|%zu|%llu|%llu", nsp_idx, nsp_total,
+                 nsp_name.c_str(), phase, idx, total, (unsigned long long)done,
+                 (unsigned long long)total_bytes);
+        FILE* f = fopen(path.c_str(), "wb");
+        if (f) {
+            fwrite(buf, 1, strlen(buf), f);
+            fclose(f);
+        }
+    }
+    // 逐条目调用时的节流包装：每 64 个条目或每 64MB 落一次盘
+    void maybe(const std::string& nsp_name, int nsp_idx, int nsp_total, const char* phase,
+               size_t idx, size_t total, uint64_t done, uint64_t total_bytes) {
+        if (!armed) return;
+        if (idx == total || idx - last_idx >= 64 || done - last_bytes >= (64ull << 20) ||
+            last_bytes == 0) {
+            write(nsp_name, nsp_idx, nsp_total, phase, idx, total, done, total_bytes);
+            last_idx = idx;
+            last_bytes = done;
+        }
+    }
+};
+
 std::string parent_dir(const std::string& p) {
     size_t pos = p.find_last_of("/\\");
     return pos == std::string::npos ? std::string() : p.substr(0, pos);
@@ -702,13 +742,18 @@ struct RomfsView {
 };
 
 bool extract_romfs(Nca& nca, const Section& s, const std::string& outdir, bool test_mode,
+                   ProgressWriter& pw, const std::string& nsp_name, int nsp_idx, int nsp_total,
+                   const char* phase,
                    const std::function<void(const std::string&)>& log, std::string& err) {
     RomfsView v;
     v.nca = &nca;
     v.sec = &s;
     if (!nca.romfs_files(s, v.files, v.root_vo, v.data_off, err)) return false;
     if (!test_mode) mkdirs(outdir);
-    uint64_t total = 0;
+    uint64_t total = 0, grand_total = 0;
+    for (const auto& rf : v.files) grand_total += rf.size;
+    size_t done_idx = 0;
+    pw.write(nsp_name, nsp_idx, nsp_total, phase, 0, v.files.size(), 0, grand_total);
     for (const auto& rf : v.files) {
         std::string dst = outdir + "/" + rf.path;
         if (!test_mode) mkdirs(parent_dir(dst));
@@ -725,6 +770,9 @@ bool extract_romfs(Nca& nca, const Section& s, const std::string& outdir, bool t
             snprintf(msg, sizeof msg, "[test] %-52s size=%#llx head=%s", rf.path.c_str(),
                      (unsigned long long)rf.size, bytes_to_hex(head.data(), head.size() < 8 ? head.size() : 8).c_str());
             log(msg);
+            done_idx++;
+            total += rf.size;
+            pw.maybe(nsp_name, nsp_idx, nsp_total, phase, done_idx, v.files.size(), total, grand_total);
             continue;
         }
         FILE* g = fopen(dst.c_str(), "wb");
@@ -749,6 +797,8 @@ bool extract_romfs(Nca& nca, const Section& s, const std::string& outdir, bool t
         }
         fclose(g);
         total += rf.size;
+        done_idx++;
+        pw.maybe(nsp_name, nsp_idx, nsp_total, phase, done_idx, v.files.size(), total, grand_total);
         char msg[192];
         snprintf(msg, sizeof msg, "    %-52s size=%#llx", rf.path.c_str(), (unsigned long long)rf.size);
         log(msg);
@@ -794,9 +844,20 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
     struct Dlc {
         uint64_t tid = 0;
         std::unique_ptr<Nca> nca;
+        std::string path;  // 来源 NSP（进度显示用）
+        int serial = 0;    // 来源 NSP 的 1-based 序号
     };
     std::vector<Dlc> dlcs;
     std::vector<std::unique_ptr<File>> handles;
+    ProgressWriter pw;  // 导入进度条的数据源（Java 读 <out_dir>/import_progress.txt）
+    pw.begin(out_dir);
+    std::string base_path, patch_path;  // 本体 / 更新 NSP 的输入路径（进度显示用）
+    int base_serial = 0, patch_serial = 0;  // 它们在输入列表中的 1-based 序号
+    int nsp_total = 0;                  // 输入 NSP 总数（.tik / .nca 直输入不占号）
+    for (const auto& p : rest)
+        if (!ends_with(p, ".nca")) nsp_total++;
+
+    int nsp_serial = 0;  // 当前 NSP 在输入列表中的序号（1-based）
 
     for (const auto& path : rest) {
         if (ends_with(path, ".nca")) {
@@ -817,6 +878,7 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
             if (ct == NCA_PROGRAM) {
                 base_prog = std::move(*nca);
                 has_base = true;
+                base_path = path;
                 base_romfs = nullptr;
                 for (auto& s : base_prog.sections)
                     if (s.fs_type == 0 && s.enc == 3) { base_romfs = &s; break; }
@@ -824,6 +886,7 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
             continue;
         }
         // ---- NSP
+        nsp_serial++;
         Cnmt cm;
         if (!extract_cnmt(path, K, cm, err)) { err = path + ": " + err; return false; }
         char hdr[192];
@@ -873,11 +936,15 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
                     base_tid = cm.tid;
                     base_prog = std::move(*nca);
                     has_base = true;
+                    base_path = path;
+                    base_serial = nsp_serial;
                     for (auto& s : base_prog.sections)
                         if (s.fs_type == 0 && s.enc == 3) { base_romfs = &s; break; }
                 } else if (cm.meta_type == META_PATCH) {
                     patch_prog = std::move(*nca);
                     has_patch = true;
+                    patch_path = path;
+                    patch_serial = nsp_serial;
                     for (auto& s : patch_prog.sections) {
                         if (s.fs_type == 0 && s.enc == 4 && !patch_romfs) patch_romfs = &s;
                         if (s.fs_type == 1 && s.enc == 3 && !patch_exefs) patch_exefs = &s;
@@ -885,6 +952,8 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
                 } else if (cm.meta_type == META_ADDON) {
                     Dlc d;
                     d.tid = cm.tid;
+                    d.path = path;
+                    d.serial = nsp_serial;
                     d.nca = std::make_unique<Nca>(std::move(*nca));
                     dlcs.push_back(std::move(d));
                 }
@@ -903,10 +972,14 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
             patch_prog.base_file = base_prog.f;
         }
         log("[1/3] RomFS = BKTR merged view -> " + romfs_out);
-        if (!extract_romfs(patch_prog, *patch_romfs, romfs_out, test_mode, log, err)) return false;
+        if (!extract_romfs(patch_prog, *patch_romfs, romfs_out, test_mode, pw, patch_path,
+                           patch_serial, nsp_total, "romfs", log, err))
+            return false;
     } else if (has_base && base_romfs) {
         log("[1/3] RomFS = base IVFC -> " + romfs_out);
-        if (!extract_romfs(base_prog, *base_romfs, romfs_out, test_mode, log, err)) return false;
+        if (!extract_romfs(base_prog, *base_romfs, romfs_out, test_mode, pw, base_path, base_serial,
+                           nsp_total, "romfs", log, err))
+            return false;
     } else {
         log("[1/3] no program NCA, RomFS skipped");
     }
@@ -915,7 +988,9 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
     if (has_patch && patch_exefs) {
         std::string exefs_out = out_dir + "/exefs";
         log("[2/3] ExeFS -> " + exefs_out);
+        pw.write(patch_path, patch_serial, nsp_total, "exefs", 0, 1, 0, 1);
         if (!extract_exefs(patch_prog, *patch_exefs, exefs_out, test_mode, log, err)) return false;
+        pw.write(patch_path, patch_serial, nsp_total, "exefs", 1, 1, 1, 1);
     }
 
     // ---- 3) DLC
@@ -934,7 +1009,8 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
                 char msg2[128];
                 snprintf(msg2, sizeof msg2, "  aoc %s romfs (enc=%d)", tids, s.enc);
                 log(msg2);
-                done = extract_romfs(*d.nca, s, ddir, test_mode, log, err);
+                done = extract_romfs(*d.nca, s, ddir, test_mode, pw, d.path, d.serial, nsp_total,
+                                     "aoc", log, err);
                 break;
             }
             if (!done) log("  aoc " + std::string(tids) + ": FAILED " + err);
@@ -954,6 +1030,8 @@ bool import_nsp(const std::string& keys_path, const std::string& out_dir,
         char msg[96];
         snprintf(msg, sizeof msg, "[4/4] DLC markers x%d -> %s/aoc", DLC_MARKER_COUNT, out_dir.c_str());
         log(msg);
+        pw.write(has_patch ? patch_path : base_path, has_patch ? patch_serial : base_serial,
+                 nsp_total, "markers", 0, 1, 0, 1);
         if (!test_mode) {
             int written = 0;
             for (const auto& m : DLC_MARKERS) {

@@ -73,6 +73,9 @@ public final class SetupActivity extends Activity {
     private File importOut;                      // where it is writing (the game folder)
     private boolean importTest;                  // test run: verify, write nothing
     private TextView importStatus, importLog;
+    // 导入进度条（读导入器写的 import_progress.txt，单行 nsp_idx|nsp_total|nsp_name|phase|idx|total|done|total_bytes）
+    private TextView importNsp, importCount;
+    private android.widget.ProgressBar importBar;
     private final android.os.Handler ticker = new android.os.Handler(android.os.Looper.getMainLooper());
 
     private LinearLayout body, buttons;
@@ -536,6 +539,7 @@ public final class SetupActivity extends Activity {
         importOut = game;
         importTest = test;
         new File(game, "import_log.txt").delete();
+        new File(game, "import_progress.txt").delete();
         showImportBusy();
         importing = new Thread(() -> {
             final boolean ok = GameActivity.nativeImportNsp(keysFile.getPath(), game.getPath(), inputs, test);
@@ -564,6 +568,19 @@ public final class SetupActivity extends Activity {
                 (importTest ? tr("Verifying the files (test run) in ", "试运行校验文件：") : tr("Decrypting into ", "正在解密到："))
                         + (importOut != null ? importOut.getPath() : ""), null);
         LinearLayout p = panel(body, null);
+        // 进度区：当前 NSP 名 + 条目计数（如 4/266）+ 水平进度条，位于下方状态/日志与底部按钮排之上
+        importNsp = text("", 16, GOLD, true);
+        importNsp.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        importCount = text("", 13, CREAM, true);
+        importCount.setTypeface(Typeface.MONOSPACE);
+        importBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        importBar.setMax(10000);
+        importNsp.setVisibility(View.GONE);
+        importCount.setVisibility(View.GONE);
+        importBar.setVisibility(View.GONE);
+        p.addView(importNsp);
+        p.addView(importCount);
+        p.addView(importBar);
         importStatus = text("", 14, CREAM, true);
         importStatus.setTypeface(Typeface.MONOSPACE);
         p.addView(importStatus);
@@ -574,8 +591,34 @@ public final class SetupActivity extends Activity {
     }
 
     // The importer logs each step to <out>/import_log.txt; show the current step and the tail while the job runs.
+    // The progress bar reads <out>/import_progress.txt (one line, see ProgressWriter in nsp_import.cpp).
     private void tick() {
         if (importing == null || importStatus == null) return;
+        if (importNsp != null && importOut != null) {
+            String pl = readFirstLine(new File(importOut, "import_progress.txt"));
+            if (pl != null) {
+                String[] f = pl.split("\\|", -1);
+                if (f.length == 8) {
+                    try {
+                        importNsp.setVisibility(View.VISIBLE);
+                        importNsp.setText("[" + f[0] + "/" + f[1] + "]  " + f[2]);
+                        long done = Long.parseLong(f[6]), total = Long.parseLong(f[7]);
+                        long pct = total > 0 ? done * 100 / total : 0;
+                        importCount.setVisibility(View.VISIBLE);
+                        importCount.setText(f[3] + "  " + f[4] + "/" + f[5] + "   ·   "
+                                + human(done) + " / " + human(total) + "  (" + pct + "%)");
+                        importBar.setVisibility(View.VISIBLE);
+                        importBar.setProgress(total > 0 ? (int) Math.min(10000L, done * 10000 / total) : 0);
+                    } catch (NumberFormatException e) {
+                        // 文件写到一半被读到（覆盖写非原子）：下一轮 tick 再刷新
+                    }
+                }
+            } else {
+                importNsp.setVisibility(View.GONE);
+                importCount.setVisibility(View.GONE);
+                importBar.setVisibility(View.GONE);
+            }
+        }
         List<String> log = readLog(new File(importOut, "import_log.txt"));
         if (!log.isEmpty()) {
             importStatus.setText(log.get(log.size() - 1));
@@ -584,6 +627,20 @@ public final class SetupActivity extends Activity {
             importLog.setText(b);
         }
         ticker.postDelayed(this::tick, 500);
+    }
+
+    private static String readFirstLine(File f) {
+        try (BufferedReader in = new BufferedReader(new FileReader(f))) {
+            return in.readLine();
+        } catch (IOException e) {
+            return null;  // 没有进度文件：阶段还没开始写
+        }
+    }
+
+    private static String human(long b) {
+        if (b >= 1L << 30) return String.format(java.util.Locale.ROOT, "%.1f GB", b / 1073741824.0);
+        if (b >= 1L << 20) return String.format(java.util.Locale.ROOT, "%.1f MB", b / 1048576.0);
+        return (b >> 10) + " KB";
     }
 
     private static List<String> readLog(File log) {

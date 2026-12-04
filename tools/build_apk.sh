@@ -58,7 +58,7 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/lib/arm64-v8a" "$STAGE/classes"
 # Start screen (SetupActivity: find the user's game files, then start): javac + d8 into classes.dex.
 python3 "$ROOT/tools/mod_archive_dependency.py" "$STAGE"
-if [ "$WIN" = 1 ]; then JAVAC_CP="$JAR;$(cygpath -w "$STAGE")/mod-archive.jar"; else JAVAC_CP="$JAR:$STAGE/mod-archive.jar"; fi
+if [ "$WIN" = 1 ]; then JAVAC_CP="$(cygpath -w "$JAR");$(cygpath -w "$STAGE")\\mod-archive.jar"; else JAVAC_CP="$JAR:$STAGE/mod-archive.jar"; fi
 javac -Xlint:-options --release 11 -encoding UTF-8 -classpath "$JAVAC_CP" -d "$STAGE/classes" $(find "$ROOT/android/java" -name '*.java')
 if [ "$WIN" = 1 ]; then
   # d8.bat runs through cmd.exe (8191-char command line limit), so the ~70 class paths go in an @argfile. Their paths
@@ -89,7 +89,21 @@ if [ -n "$PACKAGE" ]; then
 fi
 "$BT/aapt2" link --manifest "$MANIFEST" -I "$JAR" -R "$STAGE/res.zip" --auto-add-overlay \
   "${RENAME[@]}" $DEBUG_FLAG -o "$STAGE/base.apk"
-(cd "$STAGE" && zip -q -r base.apk lib classes.dex assets)
+(cd "$STAGE" && if command -v zip >/dev/null 2>&1; then zip -q -r base.apk lib classes.dex assets; else python3 -c "
+import os, sys, zipfile
+stage = os.getcwd()
+targets = ['lib', 'classes.dex', 'assets']
+with zipfile.ZipFile('base.apk', 'a', zipfile.ZIP_DEFLATED) as z:
+    for t in targets:
+        if os.path.isfile(t):
+            z.write(t, t)
+        else:
+            for root, _, files in os.walk(t):
+                for f in files:
+                    p = os.path.join(root, f)
+                    z.write(p, os.path.relpath(p, stage))
+print('zip fallback: packed', ', '.join(targets))
+"; fi)
 "$BT/zipalign" -f -p 4 "$STAGE/base.apk" "$STAGE/aligned.apk"
 
 if [ -n "${KEYSTORE:-}" ]; then
