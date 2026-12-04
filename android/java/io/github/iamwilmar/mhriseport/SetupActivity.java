@@ -422,10 +422,23 @@ public final class SetupActivity extends Activity {
                 this::showImport);
         LinearLayout cols = columns();
         LinearLayout left = panel(cols, tr("CHOSEN FILES", "所选文件"));
-        left.addView(line(keysFile != null ? "✓  " + keysFile.getPath()
+        // The panel is capped at the row height (the right column's notes set it), so the file
+        // list goes into a ScrollView: short lists look the same, long ones scroll instead of clipping.
+        ScrollView leftScroll = new ScrollView(this);
+        leftScroll.setVerticalScrollBarEnabled(true);
+        LinearLayout fileList = new LinearLayout(this);
+        fileList.setOrientation(LinearLayout.VERTICAL);
+        leftScroll.addView(fileList, new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT,
+                ScrollView.LayoutParams.WRAP_CONTENT));
+        fileList.addView(line(keysFile != null ? "✓  " + keysFile.getPath()
                 : "·  " + tr("No keys file yet", "尚未选择密钥文件"), keysFile != null ? GOOD : DIM));
-        if (nspFiles.isEmpty()) left.addView(line("·  " + tr("No NSP files yet", "尚未选择 NSP 文件"), DIM));
-        for (File nsp : nspFiles) left.addView(line("✓  " + nsp.getName(), GOOD));
+        if (nspFiles.isEmpty()) fileList.addView(line("·  " + tr("No NSP files yet", "尚未选择 NSP 文件"), DIM));
+        for (File nsp : nspFiles) fileList.addView(line("✓  " + nsp.getName(), GOOD));
+        if (!nspFiles.isEmpty())
+            fileList.addView(line(tr("·  " + nspFiles.size() + " NSP file(s) chosen",
+                    "·  已选 " + nspFiles.size() + " 个 NSP"), DIM));
+        left.addView(leftScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT));
         LinearLayout right = column(cols, tr("WHAT TO BRING", "需要准备"));
         right.addView(notes(tr(
                 "A keys file (prod.keys or hb.keys) and the NSP of the game, of update " + Game.VERSION + " and of any DLC you own. NSZ files must be unpacked to NSP first. The game and update NSPs are enough for Sunbreak; each DLC NSP is optional.",
