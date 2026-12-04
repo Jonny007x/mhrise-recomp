@@ -9,7 +9,8 @@
 //                     (NOT the rid tail byte — measured 2026-12-03)
 //   * CTR IV        = sc(@FsHeader+0x140, reversed) || BE64((section_start + off) >> 4)
 //   * BKTR data IV  = sc_rev[0:4] || BE32(ctr_val) || BE64((section_start + aligned) >> 4)
-//                     (hactool nca.c L25-37); ctr_val == 0 → plain CTR (rebuilt NSPs)
+//                     (hactool nca.c L25-37); ctr_val 在 subsec entry @0xC
+//                     （曾误读 @8 恒 0 而走 plain-CTR 特判 → patch 区全坏 → 黑屏，2026-12-04 修复）
 //   * BKTR base     = is_patch 0 → base NCA's own romfs section (nca.c L232-240)
 //   * PFS0 layout   = hash table first; PFS0 offset/size at FsHeader+0x40/+0x48
 //   * RomFS         = levels[5].logical_offset is the volume header; header_size == 0x50
@@ -413,7 +414,7 @@ struct Nca {
                 }
             }
         }
-        // subsec entry 0x10: offset u64, ctr_val u32
+        // subsec entry 0x10: offset u64 @0, ctr_val u32 @0xC（2026-12-04 实测一加13 真机数据校准）
         {
             const std::vector<uint8_t>& raw = subsec_raw;
             if (raw.size() >= 8) {
@@ -425,7 +426,7 @@ struct Nca {
                     for (uint32_t ei = 0; ei < ne; ei++) {
                         size_t o = bkt + 0x10 + ei * 0x10;
                         if (o + 0x10 > raw.size()) break;
-                        b.sub.push_back({u64(raw.data(), o), u32(raw.data(), o + 8)});
+                        b.sub.push_back({u64(raw.data(), o), u32(raw.data(), o + 0xC)});
                     }
                 }
             }
@@ -456,9 +457,14 @@ struct Nca {
         while (n > 0) {
             const auto* e = rel_le(b.rel, virt);
             uint64_t rv = (*e)[0], rp = (*e)[1], ip = (*e)[2];
+            bool has_next_rel = (e + 1) != (b.rel.data() + b.rel.size());
+            uint64_t next_rv = has_next_rel ? (*(e + 1))[0] : 0;
             uint64_t phys = rp + (virt - rv);
             uint64_t aligned = phys & ~(uint64_t)0xF;
             size_t r = (size_t)(phys - aligned);
+            // 2026-12-04 修复：块在 reloc 条目边界处截断（之前跨界沿用起点映射 → 数据损坏）
+            size_t want = n + r < 0x10000 ? n + r : 0x10000;
+            if (has_next_rel && next_rv - virt < (uint64_t)want) want = (size_t)(next_rv - virt);
             std::vector<uint8_t> ct;
             std::vector<uint8_t> pt;
             aes::Aes128 a;
@@ -469,27 +475,27 @@ struct Nca {
                 for (int i = 0; i < 8; i++) iv[i] = base_sc[7 - i];
                 uint64_t blk = (base_st + aligned) >> 4;
                 for (int i = 0; i < 8; i++) iv[8 + i] = (uint8_t)(blk >> (56 - 8 * i));
-                size_t want = n + r < 0x10000 ? n + r : 0x10000;
                 ct = base_file->read_vec(base_nca_off + base_st + aligned, want);
                 aes::aes128_init_encrypt(a, base_key.data());
                 pt = aes::aes_ctr_decrypt(a, iv, ct.data(), ct.size());
             } else {
                 const auto* se = sub_le(b.sub, phys);
                 uint32_t cval = (uint32_t)(*se)[1];
+                bool has_next_sub = (se + 1) != (b.sub.data() + b.sub.size());
+                if (has_next_sub) {
+                    // 2026-12-04 修复：块在 subsection 边界处截断（ctr_val 会变）
+                    uint64_t sub_end = (*(se + 1))[0];
+                    if (sub_end - aligned < (uint64_t)want) want = (size_t)(sub_end - aligned);
+                }
                 uint8_t iv[16];
                 uint64_t blk = (s.start + aligned) >> 4;
                 for (int i = 0; i < 8; i++) iv[8 + i] = (uint8_t)(blk >> (56 - 8 * i));
                 for (int i = 0; i < 4; i++) iv[i] = s.sc[7 - i];  // sc_rev[0:4]
-                if (cval == 0) {
-                    // rebuilt NSP (all ctr_val == 0) → plain CTR (measured anchor):
-                    // iv = full sc_rev || BE64(blk)
-                    for (int i = 0; i < 4; i++) iv[4 + i] = s.sc[3 - i];
-                } else {
-                    // standard Nintendo BKTR counter (hactool nca.c L25-37):
-                    // sc_rev[0:4] || BE32(ctr_val) || BE64(blk)
-                    for (int i = 0; i < 4; i++) iv[4 + i] = (uint8_t)(cval >> (24 - 8 * i));
-                }
-                size_t want = n + r < 0x10000 ? n + r : 0x10000;
+                // standard Nintendo BKTR counter:
+                // sc_rev[0:4] || BE32(ctr_val) || BE64(blk)
+                // （ctr_val 在 subsec entry @0xC；此前读 @8 得 0 误入 plain-CTR 特判，
+                //   导致 patch 区解密全错、导出数据损坏 → 黑屏。2026-12-04 修复）
+                for (int i = 0; i < 4; i++) iv[4 + i] = (uint8_t)(cval >> (24 - 8 * i));
                 ct = sec_read_raw(s, aligned, want);
                 aes::aes128_init_encrypt(a, key.data());
                 pt = aes::aes_ctr_decrypt(a, iv, ct.data(), ct.size());

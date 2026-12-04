@@ -18,7 +18,7 @@ C++ 移植映射：
   §8 CNMT    → runtime/src/importer/cnmt.cpp
   §9 pipeline→ runtime/src/importer/importer.cpp + JNI
 """
-import struct, sys, os, io, re
+import struct, sys, os, io, re, bisect
 from Crypto.Cipher import AES
 
 u16 = lambda b, o: struct.unpack_from('<H', b, o)[0]
@@ -187,11 +187,13 @@ class Nca:
                 ne = u32(raw, b + 4)
                 out += [tuple(fields(raw, b + 0x10 + ei * stride)) for ei in range(ne)]
             return out
-        # bktr.h: reloc entry 0x14 (virt,phys,is_patch) / subsec entry 0x10 (offset,ctr_val)
+        # bktr.h: reloc entry 0x14 (virt,phys,is_patch) / subsec entry 0x10 (offset,ctr_val@0xC)
         self._bktr[sec['idx']] = dict(
             rel=buckets(reloc_raw, 0x14, lambda r, o: (u64(r, o), u64(r, o + 8), u32(r, o + 0x10))),
-            sub=buckets(subsec_raw, 0x10, lambda r, o: (u64(r, o), u32(r, o + 8))),
+            sub=buckets(subsec_raw, 0x10, lambda r, o: (u64(r, o), u32(r, o + 0xC))),
             rel_off=rel['off'])
+        self._bktr[sec['idx']]['rel_offs'] = [e[0] for e in self._bktr[sec['idx']]['rel']]
+        self._bktr[sec['idx']]['sub_offs'] = [e[0] for e in self._bktr[sec['idx']]['sub']]
         self._bktr[sec['idx']]['levels'] = self.romfs_levels(sec)
 
     def _find_le(self, entries, off):
@@ -204,27 +206,38 @@ class Nca:
 
     def bktr_read(self, sec, virt, n):
         """BKTR 虚拟读。is_patch=1 → patch 物理区 + subsection counter；
-        is_patch=0 → base NCA 自己的 romfs section（nca.c L232-240）"""
+        is_patch=0 → base NCA 自己的 romfs section（nca.c L232-240）
+        每次迭代在 reloc 条目边界与 subsection 边界处截断（2026-12-04 修复：
+        之前 0x10000 块跨界时整块沿用起点的映射/ctr_val → patch 区损坏）"""
         b = self._bktr[sec['idx']]
         out = bytearray()
         while n > 0:
-            rv, rp, ip = self._find_le(b['rel'], virt)
+            ri = bisect.bisect_right(b['rel_offs'], virt) - 1
+            rv, rp, ip = b['rel'][ri]
+            next_rv = b['rel'][ri + 1][0] if ri + 1 < len(b['rel']) else None
             phys = rp + (virt - rv)
             aligned = phys & ~0xF; r = phys - aligned
+            want = min(0x10000, n + r)
+            if next_rv is not None:
+                want = min(want, next_rv - virt)          # 不跨 reloc 条目
             if ip == 0:
                 # base 数据：base 的 key/sc/section 起点（base 须为同 title 本体 program NCA）
                 iv = self.base_sc[::-1] + struct.pack('>Q', (self.base_st + aligned) >> 4)
-                data = base_read(self, self.base_st + aligned, min(0x10000, n + r))
+                data = base_read(self, self.base_st + aligned, want)
                 pt = aes_ctr_decrypt(self.base_key, iv, data)[r:]
             else:
-                _, cval = self._find_le(b['sub'], phys)
-                if cval == 0 or phys >= b['rel_off']:
-                    # 工具重建 NSP（ctr_val 全 0）→ 普通 CTR（实测锚点）；表区伪条目亦等价普通 CTR
+                si = bisect.bisect_right(b['sub_offs'], phys) - 1
+                _, cval = b['sub'][si]
+                sub_end = b['sub'][si + 1][0] if si + 1 < len(b['sub']) else None
+                if sub_end is not None:
+                    want = min(want, sub_end - aligned)   # 不跨 subsection（ctr_val 会变）
+                if phys >= b['rel_off']:
+                    # 表区伪条目 → 普通 CTR
                     iv = sec['sc'][::-1] + struct.pack('>Q', (sec['start'] + aligned) >> 4)
                 else:
-                    # 标准 Nintendo BKTR（hactool nca.c L25-37）
+                    # 标准 Nintendo BKTR（ctr_val 在 subsec entry @0xC，实测一加13 真机数据验证）
                     iv = sec['sc'][::-1][0:4] + struct.pack('>I', cval) + struct.pack('>Q', (sec['start'] + aligned) >> 4)
-                pt = aes_ctr_decrypt(self.key, iv, self.sec_read_raw(sec['start'], aligned, min(0x10000, n + r)))[r:]
+                pt = aes_ctr_decrypt(self.key, iv, self.sec_read_raw(sec['start'], aligned, want))[r:]
             take = min(n, len(pt))
             out += pt[:take]
             virt += take; n -= take
